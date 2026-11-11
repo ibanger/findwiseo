@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../lib/api.js';
+import { useMarket } from '../lib/MarketContext.jsx';
 import { categoryAncestors, categoryChildren } from '../lib/categories.js';
 import ProductCard from '../components/ProductCard.jsx';
 import Pagination from '../components/Pagination.jsx';
@@ -14,6 +15,7 @@ export default function Discovery() {
   const [categories, setCategories] = useState([]);
   const [categoriesLoaded, setCategoriesLoaded] = useState(false);
   const [result, setResult] = useState(null);
+  const { country } = useMarket();
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -27,11 +29,11 @@ export default function Discovery() {
     let active = true;
     setResult(null);
     // The API includes products in subcategories of the chosen category.
-    api('/api/products/search', { query: { category, page, pageSize: PAGE_SIZE, sort: 'name' } })
+    api('/api/products/search', { query: { category, page, pageSize: PAGE_SIZE, sort: 'name', country } })
       .then((d) => active && setResult(d))
       .catch(() => active && setError('Could not load products.'));
     return () => { active = false; };
-  }, [category, page]);
+  }, [category, page, country]);
 
   const current = useMemo(() => categories.find((c) => c.slug === category), [categories, category]);
   const ancestors = useMemo(() => categoryAncestors(categories, category), [categories, category]);

@@ -30,16 +30,27 @@ router.post('/auth/login', authLimiter, validate(s.loginSchema), wrap(auth.login
 router.post('/auth/logout', auth.logout);
 router.get('/auth/me', wrap(auth.me));
 router.patch('/auth/profile', requireAuth, auth.validateUpdateProfile, wrap(auth.updateProfile));
+router.post('/auth/verify-email', authLimiter, validate(s.verifyEmailSchema), wrap(auth.verifyEmail));
+router.post('/auth/resend-verification', requireAuth, authLimiter, wrap(auth.resendVerification));
+router.post('/auth/forgot-password', authLimiter, validate(s.forgotPasswordSchema), wrap(auth.forgotPassword));
+router.post('/auth/reset-password', authLimiter, validate(s.resetPasswordSchema), wrap(auth.resetPassword));
+
+// Account data rights
+router.get('/account/export', requireAuth, wrap(auth.exportData));
+router.delete('/account', requireAuth, authLimiter, validate(s.deleteAccountSchema), wrap(auth.deleteAccount));
+router.post('/notifications/unsubscribe', authLimiter, validate(s.unsubscribeSchema), wrap(auth.unsubscribe));
 
 // Catalogue
 router.get('/products/search', validate(s.productSearchSchema, 'query'), wrap(products.search));
 router.get('/products/suggest', validate(s.suggestSchema, 'query'), wrap(products.suggest));
 router.get('/products/compare', validate(s.compareSchema, 'query'), wrap(products.compare));
-router.get('/products/:slug', validate(s.slugParam, 'params'), wrap(products.getBySlug));
+router.get('/products/:slug', validate(s.slugParam, 'params'), validate(s.marketQuery, 'query'), wrap(products.getBySlug));
 router.get('/products/:slug/price-history', validate(s.slugParam, 'params'), validate(s.priceHistoryQuery, 'query'), wrap(products.priceHistory));
 router.get('/categories', wrap(products.categories));
 router.get('/brands', wrap(products.brands));
 router.get('/retailers', wrap(products.retailers));
+router.get('/markets', wrap(products.markets));
+router.get('/rates', wrap(products.rates));
 router.get('/deals', wrap(user.coupons));
 
 // Outbound click tracking (records the click, returns the URL to open)

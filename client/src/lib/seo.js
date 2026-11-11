@@ -19,6 +19,10 @@ const PUBLIC = {
 };
 
 const PRIVATE = {
+  '/verify-email': { title: `Confirm your email | ${BRAND}`, description: 'Confirm your findwiseo email address.', robots: 'noindex' },
+  '/forgot-password': { title: `Reset password | ${BRAND}`, description: 'Reset your findwiseo password.', robots: 'noindex' },
+  '/reset-password': { title: `Choose a new password | ${BRAND}`, description: 'Choose a new findwiseo password.', robots: 'noindex' },
+  '/unsubscribe': { title: `Email preferences | ${BRAND}`, description: 'Stop findwiseo price alert emails.', robots: 'noindex' },
   '/wishlist': { title: `Wishlist | ${BRAND}`, description: 'Your saved products.', robots: 'noindex' },
   '/dashboard': { title: `Dashboard | ${BRAND}`, description: 'Your findwiseo dashboard.', robots: 'noindex' },
   '/profile': { title: `Profile | ${BRAND}`, description: 'Your findwiseo profile and preferences.', robots: 'noindex' },

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { api, toMinorUnits, MARKET_CURRENCY } from '../lib/api.js';
+import { api, toMinorUnits } from '../lib/api.js';
+import { useMarket } from '../lib/MarketContext.jsx';
 import { flattenCategoryTree } from '../lib/categories.js';
 import ProductCard from '../components/ProductCard.jsx';
 import Pagination from '../components/Pagination.jsx';
@@ -24,6 +25,7 @@ export default function Search() {
   const inStock = params.get('inStock') === 'true';
   const retailer = params.get('retailer') || '';
   const navigate = useNavigate();
+  const { country, currency } = useMarket();
 
   const [draft, setDraft] = useState(q);
   const [result, setResult] = useState(null);
@@ -78,8 +80,9 @@ export default function Search() {
       query: {
         q,
         sort,
-        // Filters are in the market currency, which is also the currency of the listing prices.
-        currency: MARKET_CURRENCY,
+        // The chosen market's retailers, priced in its own currency; price filters use the same currency.
+        country,
+        currency,
         minPrice: toMinorUnits(minPrice) ?? undefined,
         maxPrice: toMinorUnits(maxPrice) ?? undefined,
         category: category || undefined,
@@ -93,7 +96,7 @@ export default function Search() {
       .then((d) => active && setResult(d))
       .catch((e) => active && setError(e.message));
     return () => { active = false; };
-  }, [q, sort, minPrice, maxPrice, category, brand, retailer, inStock, page]);
+  }, [q, sort, minPrice, maxPrice, category, brand, retailer, inStock, page, country, currency]);
 
   const update = (changes) => {
     const next = new URLSearchParams(params);
@@ -123,11 +126,11 @@ export default function Search() {
             </datalist>
           </div>
           <div className="field">
-            <label htmlFor="min">Min price ({MARKET_CURRENCY})</label>
+            <label htmlFor="min">Min price ({currency})</label>
             <input id="min" className="input" type="number" min="0" value={minPrice} onChange={(e) => update({ minPrice: e.target.value })} />
           </div>
           <div className="field">
-            <label htmlFor="max">Max price ({MARKET_CURRENCY})</label>
+            <label htmlFor="max">Max price ({currency})</label>
             <input id="max" className="input" type="number" min="0" value={maxPrice} onChange={(e) => update({ maxPrice: e.target.value })} />
           </div>
           <div className="field">

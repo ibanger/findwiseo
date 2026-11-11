@@ -3,14 +3,29 @@ import { query, withTransaction } from '../db/pool.js';
 import { env } from '../config/env.js';
 import { conflict, unauthorized } from '../utils/httpError.js';
 
-const BCRYPT_ROUNDS = 12;
+export const BCRYPT_ROUNDS = 12;
 // Used to keep login timing similar whether or not the email exists. Generated at startup with the same cost factor,
 // so the work done for an unknown email matches a real check. A hand-written hash could fail fast and reveal which emails exist.
 const DUMMY_HASH = bcrypt.hashSync('timing-equaliser-not-a-password', BCRYPT_ROUNDS);
 
 export function publicUser(row) {
-  return { id: Number(row.id), email: row.email, displayName: row.display_name };
+  return {
+    id: Number(row.id),
+    email: row.email,
+    displayName: row.display_name,
+    emailVerified: Boolean(row.email_verified_at),
+    sessionVersion: Number(row.session_version || 0),
+  };
 }
+
+// Sent to the browser: no session version.
+export function clientUser(user) {
+  if (!user) return null;
+  const { sessionVersion, ...rest } = user;
+  return rest;
+}
+
+const USER_COLUMNS = 'id, email, display_name, email_verified_at, session_version';
 
 export async function registerUser({ email, password, displayName }) {
   const existing = await query('SELECT id FROM users WHERE email = ? LIMIT 1', [email]);
@@ -33,11 +48,11 @@ export async function registerUser({ email, password, displayName }) {
     throw error;
   }
 
-  return { id: Number(userId), email, displayName };
+  return { id: Number(userId), email, displayName, emailVerified: false, sessionVersion: 0 };
 }
 
 export async function authenticateUser({ email, password }) {
-  const rows = await query('SELECT id, email, display_name, password_hash FROM users WHERE email = ? LIMIT 1', [email]);
+  const rows = await query(`SELECT ${USER_COLUMNS}, password_hash FROM users WHERE email = ? LIMIT 1`, [email]);
   const row = rows[0];
   const hashToCheck = row ? row.password_hash : DUMMY_HASH;
   const valid = await bcrypt.compare(password, hashToCheck);
@@ -46,7 +61,7 @@ export async function authenticateUser({ email, password }) {
 }
 
 export async function getUserById(id) {
-  const rows = await query('SELECT id, email, display_name FROM users WHERE id = ? LIMIT 1', [id]);
+  const rows = await query(`SELECT ${USER_COLUMNS} FROM users WHERE id = ? LIMIT 1`, [id]);
   return rows[0] ? publicUser(rows[0]) : null;
 }
 

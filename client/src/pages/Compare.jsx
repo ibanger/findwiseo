@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { api, formatPrice, MARKET_CURRENCY } from '../lib/api.js';
+import { api, formatPrice } from '../lib/api.js';
+import { useMarket } from '../lib/MarketContext.jsx';
 import { getCompareIds, setCompareIds, MAX_COMPARE } from '../lib/compareTray.js';
 
 const parseIds = (text) => (text || '').split(',').map((v) => Number(v.trim())).filter((n) => Number.isInteger(n) && n > 0);
 
 // Best price a shopper can act on: in stock, in the market currency. Offers arrive sorted that way from the API.
-const bestOffer = (offers) => offers.find((o) => o.inStock && o.currency === MARKET_CURRENCY) || null;
+const bestOffer = (offers, currency) => offers.find((o) => o.inStock && o.currency === currency) || null;
 
 export default function Compare() {
   const [params, setParams] = useSearchParams();
@@ -17,6 +18,7 @@ export default function Compare() {
   const [input, setInput] = useState('');
   const [products, setProducts] = useState(null);
   const [error, setError] = useState('');
+  const { country, currency: MARKET_CURRENCY } = useMarket();
 
   useEffect(() => {
     if (urlIds.length) setCompareIds(urlIds);
@@ -30,12 +32,12 @@ export default function Compare() {
     }
     let active = true;
     setError('');
-    api('/api/products/compare', { query: { ids: idsKey } })
+    api('/api/products/compare', { query: { ids: idsKey, country } })
       .then((d) => active && setProducts(d.products))
       .catch((e) => active && setError(e.message));
     return () => { active = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [idsKey]);
+  }, [idsKey, country]);
 
   const setIds = (list) => {
     setCompareIds(list);
@@ -102,7 +104,7 @@ export default function Compare() {
                 <tr>
                   <th>Best in-stock price ({MARKET_CURRENCY})</th>
                   {products.map((p) => {
-                    const best = bestOffer(p.offers);
+                    const best = bestOffer(p.offers, MARKET_CURRENCY);
                     return (
                       <td key={p.id}>
                         {best ? <>{formatPrice(best.priceCents, best.currency)}<div className="muted" style={{ fontSize: '0.8rem' }}>{best.retailer.name}</div></> : 'No current offer'}

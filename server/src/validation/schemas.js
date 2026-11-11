@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { SUPPORTED_CURRENCIES } from '../config/currencies.js';
+import { MARKETS } from '../config/markets.js';
 
 const currencyCode = z
   .string()
@@ -37,6 +38,8 @@ export const productSearchSchema = z.object({
   currency: currencyCode.optional(),
   // "true" or "1" limits results to products with at least one in-stock offer.
   inStock: z.enum(['true', 'false', '1', '0']).transform((v) => v === 'true' || v === '1').optional(),
+  // Market: only offers from retailers selling to this country count. Defaults to the launch market.
+  country: z.string().trim().toUpperCase().refine((c) => Object.prototype.hasOwnProperty.call(MARKETS, c), { message: 'Unsupported country' }).optional(),
   sort: z.enum(['relevance', 'price_asc', 'price_desc', 'name']).default('relevance'),
   page: z.coerce.number().int().min(1).max(1000).default(1),
   pageSize: z.coerce.number().int().min(1).max(50).default(20),
@@ -51,6 +54,7 @@ export const compareSchema = z.object({
     .max(100, 'Too many product ids')
     .transform((value) => value.split(',').map((v) => Number(v.trim())))
     .pipe(z.array(z.number().int().positive()).min(2, 'Select at least 2 products').max(4, 'Compare up to 4 products')),
+  country: z.string().trim().toUpperCase().refine((c) => Object.prototype.hasOwnProperty.call(MARKETS, c), { message: 'Unsupported country' }).optional(),
 });
 
 export const productIdParam = z.object({
@@ -71,7 +75,9 @@ export const wishlistAddSchema = z.object({
 
 export const alertCreateSchema = z.object({
   productId: z.number().int().positive(),
-  targetPrice: z.number().int().positive(),
+  targetPrice: z.number().int().positive().max(1_000_000_000),
+  // Currency of the target price. Defaults to the launch market currency.
+  currency: currencyCode.optional(),
 });
 
 // Launch currency is INR. Other currencies are accepted for the international-ready schema.
@@ -80,7 +86,7 @@ export { SUPPORTED_CURRENCIES };
 
 export const preferencesSchema = z.object({
   currency: currencyCode.optional(),
-  country: z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/, 'Country must be a 2-letter code').optional(),
+  country: z.string().trim().toUpperCase().refine((c) => Object.prototype.hasOwnProperty.call(MARKETS, c), { message: `Country must be one of ${Object.keys(MARKETS).join(', ')}` }).optional(),
   emailNotifications: z.boolean().optional(),
 });
 
@@ -108,4 +114,15 @@ export const offerIdParam = z.object({
 
 export const suggestSchema = z.object({
   q: z.string().trim().min(1).max(100),
+});
+
+const oneTimeToken = z.string().trim().min(20).max(200);
+
+export const verifyEmailSchema = z.object({ token: oneTimeToken });
+export const forgotPasswordSchema = z.object({ email });
+export const resetPasswordSchema = z.object({ token: oneTimeToken, password });
+export const unsubscribeSchema = z.object({ u: z.coerce.number().int().positive(), t: z.string().min(10).max(200) });
+export const deleteAccountSchema = z.object({ password: z.string().min(1).max(128) });
+export const marketQuery = z.object({
+  country: z.string().trim().toUpperCase().refine((c) => Object.prototype.hasOwnProperty.call(MARKETS, c), { message: 'Unsupported country' }).optional(),
 });

@@ -10,8 +10,8 @@ const results = [];
 const report = (status, label, detail = '') => results.push({ status, label, detail });
 
 // Settings that hold secrets are reported as set/missing only.
-const SECRET_SETTINGS = ['DB_PASSWORD', 'JWT_SECRET', 'CUELINKS_API_KEY', 'CUELINKS_WEBHOOK_SECRET', 'GEMINI_API_KEY', 'AI_API_KEY'];
-const PLAIN_SETTINGS = ['NODE_ENV', 'PORT', 'CLIENT_ORIGIN', 'DB_HOST', 'DB_PORT', 'DB_USER', 'DB_NAME', 'DEFAULT_CURRENCY', 'DEFAULT_COUNTRY', 'OFFER_MAX_AGE_HOURS', 'CUELINKS_CHANNEL_ID'];
+const SECRET_SETTINGS = ['DB_PASSWORD', 'JWT_SECRET', 'CUELINKS_API_KEY', 'CUELINKS_WEBHOOK_SECRET', 'GEMINI_API_KEY', 'AI_API_KEY', 'SMTP_PASSWORD'];
+const PLAIN_SETTINGS = ['NODE_ENV', 'PORT', 'CLIENT_ORIGIN', 'DB_HOST', 'DB_PORT', 'DB_USER', 'DB_NAME', 'DEFAULT_CURRENCY', 'DEFAULT_COUNTRY', 'OFFER_MAX_AGE_HOURS', 'CUELINKS_CHANNEL_ID', 'APP_URL', 'MAIL_TRANSPORT', 'MAIL_FROM', 'CONTACT_INBOX', 'SMTP_HOST'];
 
 async function main() {
   let env;
@@ -31,6 +31,7 @@ async function main() {
     report(process.env[name] ? 'ok' : 'info', name, process.env[name] ? 'set' : 'not set (default used)');
   }
   report('ok', 'Market', `${env.market.currency} / ${env.market.country}`);
+  report(env.mail.transport === 'disabled' ? 'info' : 'ok', 'Email', `${env.mail.transport}${env.mail.transport === 'smtp' ? ` via ${env.mail.smtp.host || 'NO HOST'}` : ''}; links use ${env.appUrl}`);
   report('ok', 'Session lifetime', `${env.auth.sessionTtlSeconds} seconds`);
   report('ok', 'Offer freshness window', `${env.catalogue.offerMaxAgeHours} hours`);
   report(env.cuelinks.apiKey ? 'ok' : 'info', 'Cuelinks', env.cuelinks.apiKey

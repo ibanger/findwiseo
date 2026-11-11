@@ -1,11 +1,13 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, formatPrice, toMinorUnits, MARKET_CURRENCY } from '../lib/api.js';
+import { api, formatPrice, toMinorUnits } from '../lib/api.js';
+import { useMarket } from '../lib/MarketContext.jsx';
 import { useAuth } from '../lib/AuthContext.jsx';
 
 // Price history lookup by product slug. Alerts are managed here for signed-in users.
 export default function PriceTracking() {
   const { user } = useAuth();
+  const { currency: MARKET_CURRENCY } = useMarket();
   const [slug, setSlug] = useState('');
   const [history, setHistory] = useState(null);
   const [error, setError] = useState('');
@@ -34,7 +36,7 @@ export default function PriceTracking() {
     const targetPrice = toMinorUnits(alertPrice);
     if (!productId || targetPrice === null) return setNotice('Enter a target price above zero, with at most 2 decimals.');
     try {
-      await api('/api/alerts', { method: 'POST', body: { productId, targetPrice } });
+      await api('/api/alerts', { method: 'POST', body: { productId, targetPrice, currency: MARKET_CURRENCY } });
       setNotice('Price alert created.');
       setAlertPrice('');
     } catch (err) {

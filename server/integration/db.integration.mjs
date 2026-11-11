@@ -37,6 +37,11 @@ const cuelinksSync = await import('../src/services/affiliate/cuelinksSync.js');
 const userData = await import('../src/services/userDataService.js');
 const assistant = await import('../src/services/assistantService.js');
 const assistantUsage = await import('../src/services/assistant/usage.js');
+const account = await import('../src/services/account/accountService.js');
+const { sessionStore } = await import('../src/middleware/auth.js');
+const { checkPriceAlerts } = await import('../src/services/alertService.js');
+const { sendDueMessages } = await import('../src/services/notifications/outboxSender.js');
+const rates = await import('../src/services/rates/ecbRates.js');
 
 const readFixture = (name) => {
   const { rows, errors } = validateCatalogueRecords(csvToRecords(fs.readFileSync(path.join(fixtures, name), 'utf8')));
@@ -68,6 +73,8 @@ async function cleanupTestRows() {
   await query("DELETE FROM affiliate_campaigns WHERE name LIKE 'TEST ONLY%'");
   await query("DELETE FROM integration_state WHERE name LIKE 'cuelinks.%'");
   await query('DELETE FROM assistant_usage');
+  await query("DELETE FROM notification_outbox WHERE subject LIKE '%TEST ONLY%' OR body LIKE '%TEST ONLY%' OR kind IS NOT NULL");
+  await query("DELETE FROM exchange_rates WHERE source = 'ECB'");
 }
 
 before(async () => {
@@ -416,7 +423,7 @@ test('an outbound click is recorded against the offer and returns the plain reta
 test('the import CLI refuses test fixtures in production', { skip }, () => {
   const result = spawnSync(process.execPath, [path.join(serverRoot, 'scripts/import-catalogue.js'), path.join(fixtures, 'TEST-ONLY-catalogue.csv')], {
     cwd: serverRoot,
-    env: { ...process.env, NODE_ENV: 'production', FINDWISEO_ALLOW_TEST_FIXTURES: '1', JWT_SECRET: 'x'.repeat(40), DB_PASSWORD: 'x', CLIENT_ORIGIN: 'https://example.invalid' },
+    env: { ...process.env, NODE_ENV: 'production', FINDWISEO_ALLOW_TEST_FIXTURES: '1', JWT_SECRET: 'x'.repeat(40), DB_PASSWORD: 'x', CLIENT_ORIGIN: 'https://example.invalid', APP_URL: 'https://example.invalid', MAIL_TRANSPORT: 'disabled' },
     encoding: 'utf8',
   });
   assert.equal(result.status, 1);
@@ -710,6 +717,8 @@ test('with no matching products the assistant says so without calling the provid
 
 test('the daily request cap is enforced across calls and provider failures are counted', { skip }, async () => {
   await query('DELETE FROM assistant_usage');
+  await query("DELETE FROM notification_outbox WHERE subject LIKE '%TEST ONLY%' OR body LIKE '%TEST ONLY%' OR kind IS NOT NULL");
+  await query("DELETE FROM exchange_rates WHERE source = 'ECB'");
   assert.equal(await assistantUsage.reserveAssistantRequest(2), true);
   assert.equal(await assistantUsage.reserveAssistantRequest(2), true);
   assert.equal(await assistantUsage.reserveAssistantRequest(2), false, 'the third request in a day is refused at limit 2');
@@ -720,6 +729,8 @@ test('the daily request cap is enforced across calls and provider failures are c
   await assert.rejects(assistant.answerShoppingQuestion({ question: 'steel kettle', history: [], contextProductIds: [] }), (e) => e.status === 503 && /daily limit/.test(e.message));
 
   await query('DELETE FROM assistant_usage');
+  await query("DELETE FROM notification_outbox WHERE subject LIKE '%TEST ONLY%' OR body LIKE '%TEST ONLY%' OR kind IS NOT NULL");
+  await query("DELETE FROM exchange_rates WHERE source = 'ECB'");
   assistant.registerAssistantProvider({ name: 'failing', isConfigured: () => true, answer: async () => { throw Object.assign(new Error('rate limited'), { status: 429 }); } });
   const originalError = console.error;
   console.error = () => {};
@@ -731,4 +742,146 @@ test('the daily request cap is enforced across calls and provider failures are c
   const usage = await assistantUsage.assistantUsageToday();
   assert.equal(usage.requests, 1);
   assert.equal(usage.failures, 1);
+});
+
+// ---- Phase 6: email verification, password reset, deletion, export, alerts, outbox, rates, markets ----
+
+const tokenFrom = (body, path) => decodeURIComponent(new RegExp(`/${path}\\?token=([^\\s]+)`).exec(body)[1]);
+const lastMail = async (userId, kind) => (await query('SELECT id, subject, body FROM notification_outbox WHERE user_id = ? AND kind = ? ORDER BY id DESC LIMIT 1', [userId, kind]))[0];
+
+test('registration queues a confirmation email whose link verifies the address exactly once', { skip }, async () => {
+  const user = await authService.registerUser({ email: 'verify@integration-test.invalid', password: 'correct-horse-1', displayName: 'TEST ONLY Verify' });
+  assert.equal(user.emailVerified, false);
+  await account.sendVerificationEmail(user.id);
+  const mail = await lastMail(user.id, 'verify-email');
+  const token = tokenFrom(mail.body, 'verify-email');
+  const [stored] = await query('SELECT token_hash FROM auth_tokens WHERE user_id = ?', [user.id]);
+  assert.notEqual(stored.token_hash, token, 'only the hash is stored');
+
+  await account.verifyEmail(token);
+  assert.equal((await authService.getUserById(user.id)).emailVerified, true);
+  await assert.rejects(account.verifyEmail(token), /invalid or has expired/, 'a link works once');
+  await assert.rejects(account.verifyEmail('x'.repeat(43)), /invalid or has expired/);
+});
+
+test('password reset: no hint for unknown emails, new password works, and every old session is invalidated', { skip }, async () => {
+  const before = (await query('SELECT COUNT(*) AS n FROM notification_outbox'))[0].n;
+  await account.requestPasswordReset('nobody@integration-test.invalid');
+  assert.equal((await query('SELECT COUNT(*) AS n FROM notification_outbox'))[0].n, before, 'no email for an unknown address');
+
+  const user = await authService.authenticateUser({ email: 'verify@integration-test.invalid', password: 'correct-horse-1' });
+  const versionBefore = await sessionStore.currentVersion(user.id);
+  await account.requestPasswordReset('verify@integration-test.invalid');
+  const token = tokenFrom((await lastMail(user.id, 'password-reset')).body, 'reset-password');
+  await account.resetPassword(token, 'brand-new-pass-2');
+
+  assert.equal(await sessionStore.currentVersion(user.id), versionBefore + 1, 'existing sessions are revoked');
+  await assert.rejects(authService.authenticateUser({ email: 'verify@integration-test.invalid', password: 'correct-horse-1' }), /Invalid/);
+  assert.ok(await authService.authenticateUser({ email: 'verify@integration-test.invalid', password: 'brand-new-pass-2' }));
+  await assert.rejects(account.resetPassword(token, 'another-pass-3'), /invalid or has expired/);
+});
+
+test('price alerts email verified users once per drop, and respect opt-out and unverified addresses', { skip }, async () => {
+  const verified = await authService.authenticateUser({ email: 'verify@integration-test.invalid', password: 'brand-new-pass-2' });
+  const [productA] = await query("SELECT id FROM products WHERE slug = 'test-only-phone-a'");
+  const best = (await productService.getProductBySlug('test-only-phone-a')).offers.find((o) => o.inStock && o.currency === 'INR');
+  await userData.createAlert(verified.id, Number(productA.id), best.priceCents + 100, 'INR');
+
+  const unverified = await authService.registerUser({ email: 'unverified@integration-test.invalid', password: 'correct-horse-1', displayName: 'TEST ONLY U' });
+  await userData.createAlert(unverified.id, Number(productA.id), best.priceCents + 100, 'INR');
+
+  const first = await checkPriceAlerts();
+  assert.equal(first.notified, 1);
+  assert.equal(first.skippedUnverified, 1);
+  const mail = await lastMail(verified.id, 'price-alert');
+  assert.match(mail.body, /TEST ONLY Product A/);
+  assert.match(mail.body, /\/unsubscribe\?u=\d+&t=/);
+
+  assert.equal((await checkPriceAlerts()).notified, 0, 'same price: no repeat email');
+
+  await query('UPDATE product_offers SET price_cents = price_cents - 500 WHERE id = ?', [best.id]);
+  assert.equal((await checkPriceAlerts()).notified, 1, 'a further drop notifies again');
+
+  const [{ u, t }] = [{ u: verified.id, t: (await import('../src/services/account/tokens.js')).unsubscribeSignature(verified.id) }];
+  await account.unsubscribeFromAlerts(u, t);
+  await query('UPDATE product_offers SET price_cents = price_cents - 500 WHERE id = ?', [best.id]);
+  const optedOut = await checkPriceAlerts();
+  assert.equal(optedOut.notified, 0);
+  assert.equal(optedOut.skippedOptedOut, 1);
+  await query('UPDATE product_offers SET price_cents = price_cents + 1000 WHERE id = ?', [best.id]);
+});
+
+test('the outbox sender delivers, retries with backoff, and fails messages without a recipient', { skip }, async () => {
+  const sent = [];
+  const ok = { name: 'test', send: async (m) => { sent.push(m); } };
+  const first = await sendDueMessages({ transport: ok, contactInbox: '' });
+  assert.ok(first.sent >= 1);
+  assert.ok(sent.every((m) => m.to && m.subject && m.text));
+
+  const { queueEmail, queueContactMessage } = await import('../src/services/notificationService.js');
+  const id = await queueEmail({ recipient: 'retry@integration-test.invalid', subject: 'TEST ONLY retry', body: 'TEST ONLY', kind: 'test' });
+  const failing = { name: 'test', send: async () => { throw new Error('smtp 421 try later'); } };
+  const r = await sendDueMessages({ transport: failing });
+  assert.equal(r.retried, 1);
+  const [row] = await query('SELECT status, attempts, last_error, next_attempt_at > NOW() AS later FROM notification_outbox WHERE id = ?', [id]);
+  assert.deepEqual([row.status, Number(row.attempts), row.last_error, Number(row.later)], ['pending', 1, 'smtp 421 try later', 1]);
+  assert.equal((await sendDueMessages({ transport: ok })).sent, 0, 'not retried before its backoff time');
+
+  const contactId = await queueContactMessage({ name: 'TEST ONLY', email: 'sender@integration-test.invalid', message: 'TEST ONLY message' });
+  await sendDueMessages({ transport: ok, contactInbox: '' });
+  const [contact] = await query('SELECT status, last_error FROM notification_outbox WHERE id = ?', [contactId]);
+  assert.equal(contact.status, 'failed');
+  assert.match(contact.last_error, /CONTACT_INBOX/);
+});
+
+test('account export contains the account data and no secrets; deletion needs the password and removes the account', { skip }, async () => {
+  const user = await authService.authenticateUser({ email: 'verify@integration-test.invalid', password: 'brand-new-pass-2' });
+  const [productA] = await query("SELECT id FROM products WHERE slug = 'test-only-phone-a'");
+  await userData.addToWishlist(user.id, Number(productA.id));
+
+  const data = await account.exportAccountData(user.id);
+  assert.equal(data.account.email, 'verify@integration-test.invalid');
+  assert.equal(data.wishlist.length, 1);
+  assert.ok(data.priceAlerts.length >= 1);
+  const text = JSON.stringify(data);
+  assert.ok(!/password_hash|token_hash|ip_hash/.test(text));
+
+  await assert.rejects(account.deleteAccount(user.id, 'wrong-password'), /Password is incorrect/);
+  await account.deleteAccount(user.id, 'brand-new-pass-2');
+  assert.equal(await authService.getUserById(user.id), null);
+  assert.equal(await sessionStore.currentVersion(user.id), null, 'no session can survive');
+  const [left] = await query('SELECT (SELECT COUNT(*) FROM wishlist_items WHERE user_id = ?) AS w, (SELECT COUNT(*) FROM price_alerts WHERE user_id = ?) AS a, (SELECT COUNT(*) FROM notification_outbox WHERE user_id = ?) AS m', [user.id, user.id, user.id]);
+  assert.deepEqual([Number(left.w), Number(left.a), Number(left.m)], [0, 0, 0]);
+});
+
+test('ECB rates are stored and served only while recent', { skip }, async () => {
+  const today = (await query('SELECT CURDATE() AS d'))[0].d;
+  const iso = today instanceof Date ? today.toISOString().slice(0, 10) : String(today);
+  await rates.storeRates({ date: iso, rates: { USD: 1.1127, INR: 104.254, GBP: 0.83618, JPY: 177.18, CHF: 0.93 } });
+  const latest = await rates.latestRates(['INR', 'USD', 'EUR', 'GBP']);
+  assert.equal(latest.rates.EUR, 1);
+  assert.equal(latest.rates.INR, 104.254);
+  assert.equal(latest.rates.JPY, undefined, 'only requested currencies');
+  await query("UPDATE exchange_rates SET rate_date = CURDATE() - INTERVAL 10 DAY WHERE source = 'ECB'");
+  assert.equal(await rates.latestRates(['INR']), null, 'stale rates give no estimate at all');
+});
+
+test('market selection shows only retailers selling to that country, priced in its currency', { skip }, async () => {
+  const base = gtinRow({ gtin: null, categorySlug: null, categoryName: null });
+  await writeCatalogueRows([{
+    ...base, productSlug: 'test-only-phone-a', retailerSlug: 'test-only-us-shop', retailerName: 'TEST ONLY US Shop',
+    retailerWebsiteUrl: 'https://test-only-us-shop.invalid/', productUrl: 'https://test-only-us-shop.invalid/a', priceCents: 1999, currency: 'USD',
+  }], { sourceFile: 'test-only-market' });
+  await query("UPDATE retailers SET country = 'US' WHERE slug = 'test-only-us-shop'");
+
+  const us = await productService.searchProducts({ q: 'TEST ONLY Product A', country: 'US', sort: 'name', page: 1, pageSize: 10 });
+  const usItem = us.items.find((i) => i.slug === 'test-only-phone-a');
+  assert.equal(us.currency, 'USD');
+  assert.equal(usItem.bestPriceCents, 1999);
+  assert.equal(usItem.offerCount, 1, 'Indian retailers are not part of the US market');
+
+  const india = await productService.getProductBySlug('test-only-phone-a', { country: 'IN' });
+  assert.ok(india.offers.every((o) => o.retailer.slug !== 'test-only-us-shop'), 'retailers without a country count as the launch market');
+  const usDetail = await productService.getProductBySlug('test-only-phone-a', { country: 'US' });
+  assert.deepEqual(usDetail.offers.map((o) => o.retailer.slug), ['test-only-us-shop']);
 });

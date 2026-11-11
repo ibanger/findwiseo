@@ -22,7 +22,7 @@ export async function alerts(req, res) {
 }
 
 export async function addAlert(req, res) {
-  const created = await createAlert(req.user.id, req.body.productId, req.body.targetPrice);
+  const created = await createAlert(req.user.id, req.body.productId, req.body.targetPrice, req.body.currency);
   res.status(201).json(created);
 }
 

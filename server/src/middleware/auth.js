@@ -1,11 +1,14 @@
 import jwt from 'jsonwebtoken';
 import { env } from '../config/env.js';
+import { query } from '../db/pool.js';
 import { unauthorized } from '../utils/httpError.js';
 
 export const AUTH_COOKIE = 'fw_session';
 
+// The session carries the user's session_version (migration 006). Raising that number in the database (password
+// reset, account deletion) makes every session signed earlier invalid, on every device.
 export function signSession(user) {
-  return jwt.sign({ sub: String(user.id), email: user.email }, env.auth.jwtSecret, {
+  return jwt.sign({ sub: String(user.id), email: user.email, sv: Number(user.sessionVersion || 0) }, env.auth.jwtSecret, {
     expiresIn: env.auth.sessionTtlSeconds,
     algorithm: 'HS256',
   });
@@ -22,17 +25,33 @@ export function sessionCookieOptions() {
   };
 }
 
-// Attaches req.user when a valid session cookie is present. Does not reject by itself.
-export function optionalAuth(req, res, next) {
+// Looks up the current session version. Exported so tests can replace it without a database.
+export const sessionStore = {
+  async currentVersion(userId) {
+    const rows = await query('SELECT session_version FROM users WHERE id = ? LIMIT 1', [userId]);
+    return rows[0] ? Number(rows[0].session_version) : null; // null: the account no longer exists
+  },
+};
+
+// Attaches req.user when a valid, current session cookie is present. Does not reject by itself.
+export async function optionalAuth(req, res, next) {
   const token = req.cookies?.[AUTH_COOKIE];
   if (!token) return next();
+  let payload;
   try {
-    const payload = jwt.verify(token, env.auth.jwtSecret, { algorithms: ['HS256'] });
-    req.user = { id: Number(payload.sub), email: payload.email };
+    payload = jwt.verify(token, env.auth.jwtSecret, { algorithms: ['HS256'] });
   } catch {
-    // Invalid or expired token: treat as anonymous.
+    return next(); // invalid or expired token: anonymous
   }
-  return next();
+  try {
+    const version = await sessionStore.currentVersion(Number(payload.sub));
+    if (version !== null && version === Number(payload.sv || 0)) {
+      req.user = { id: Number(payload.sub), email: payload.email };
+    }
+    return next();
+  } catch (error) {
+    return next(error);
+  }
 }
 
 // Rejects requests that have no authenticated user.

@@ -42,7 +42,8 @@ export default function Login() {
           {error ? <p className="error" role="alert">{error}</p> : null}
           <button className="btn" type="submit" disabled={busy}>{busy ? 'Logging in…' : 'Log in'}</button>
         </form>
-        <p style={{ marginTop: '1rem' }}>New here? <Link to="/register">Create an account</Link></p>
+        <p style={{ marginTop: '1rem' }}><Link to="/forgot-password">Forgot your password?</Link></p>
+        <p>New here? <Link to="/register">Create an account</Link></p>
       </div>
     </section>
   );

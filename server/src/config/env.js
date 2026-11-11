@@ -72,6 +72,11 @@ const geminiTimeoutMs = intSetting('GEMINI_TIMEOUT_MS', 20000, 1000, 120000);
 const geminiMaxOutputTokens = intSetting('GEMINI_MAX_OUTPUT_TOKENS', 1024, 64, 8192);
 const assistantDailyLimit = intSetting('ASSISTANT_DAILY_LIMIT', 200, 0, 1000000);
 
+// Public address of the site, used in links inside emails (verification, password reset, alerts, unsubscribe).
+const appUrl = (process.env.APP_URL || 'http://localhost:5173').replace(/\/+$/, '');
+const mailTransport = (process.env.MAIL_TRANSPORT || (isProduction ? 'smtp' : 'log')).toLowerCase();
+if (!['disabled', 'log', 'smtp'].includes(mailTransport)) throw new Error('MAIL_TRANSPORT must be disabled, log or smtp');
+
 const marketCountry = (process.env.DEFAULT_COUNTRY || 'IN').toUpperCase();
 if (!/^[A-Z]{2}$/.test(marketCountry)) {
   throw new Error('DEFAULT_COUNTRY must be a 2-letter country code');
@@ -90,6 +95,23 @@ export const env = {
   market: {
     currency: marketCurrency,
     country: marketCountry,
+  },
+
+  appUrl,
+
+  // Outgoing email. "smtp" works with any provider's SMTP service; "log" (development only) prints messages to the
+  // console instead of sending them; "disabled" keeps them queued.
+  mail: {
+    transport: mailTransport,
+    from: process.env.MAIL_FROM || '',
+    contactInbox: process.env.CONTACT_INBOX || '',
+    smtp: {
+      host: process.env.SMTP_HOST || '',
+      port: Number(process.env.SMTP_PORT || 587),
+      secure: process.env.SMTP_SECURE === 'true',
+      user: process.env.SMTP_USER || '',
+      password: process.env.SMTP_PASSWORD || '',
+    },
   },
 
   catalogue: {
@@ -140,6 +162,9 @@ if (isProduction) {
   if (!env.db.password) problems.push('DB_PASSWORD must be set');
   if (!/^https:\/\//.test(env.clientOrigin)) problems.push('CLIENT_ORIGIN must be an https URL');
   if (!env.auth.cookieSecure) problems.push('cookies must be Secure in production');
+  if (!/^https:\/\//.test(env.appUrl)) problems.push('APP_URL must be the https address of the site');
+  if (env.mail.transport === 'log') problems.push('MAIL_TRANSPORT=log prints emails, including one-time links, and is for development only');
+  if (env.mail.transport === 'smtp' && (!env.mail.smtp.host || !env.mail.from)) problems.push('MAIL_TRANSPORT=smtp needs SMTP_HOST and MAIL_FROM');
   if (problems.length) {
     throw new Error(`Refusing to start in production: ${problems.join('; ')}`);
   }

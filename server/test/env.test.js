@@ -78,6 +78,8 @@ test('production starts when every requirement is met', () => {
     JWT_SECRET: STRONG_SECRET,
     DB_PASSWORD: 'x',
     CLIENT_ORIGIN: 'https://example.invalid',
+    APP_URL: 'https://example.invalid',
+    MAIL_TRANSPORT: 'disabled',
   });
   assert.equal(r.code, 0, r.err);
 });
@@ -97,4 +99,12 @@ test('an unsupported DEFAULT_CURRENCY or malformed DEFAULT_COUNTRY is refused', 
   const country = loadWith({ NODE_ENV: 'development', DEFAULT_COUNTRY: 'IND' });
   assert.equal(country.code, 3);
   assert.match(country.err, /DEFAULT_COUNTRY/);
+});
+
+test('production refuses a missing https APP_URL, the console mail transport, and SMTP without host or sender', () => {
+  const base = { NODE_ENV: 'production', JWT_SECRET: STRONG_SECRET, DB_PASSWORD: 'x', CLIENT_ORIGIN: 'https://example.invalid' };
+  assert.match(loadWith({ ...base, MAIL_TRANSPORT: 'disabled' }).err, /APP_URL/);
+  assert.match(loadWith({ ...base, APP_URL: 'https://example.invalid', MAIL_TRANSPORT: 'log' }).err, /development only/);
+  assert.match(loadWith({ ...base, APP_URL: 'https://example.invalid' }).err, /SMTP_HOST and MAIL_FROM/, 'smtp is the production default');
+  assert.equal(loadWith({ ...base, APP_URL: 'https://example.invalid', SMTP_HOST: 'smtp.example.invalid', MAIL_FROM: 'x@example.invalid' }).code, 0);
 });

@@ -161,3 +161,9 @@ details > summary { cursor: pointer; margin: 0.75rem 0; }
 .chat__products { list-style: none; padding: 0; margin: 0.75rem 0 0; display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
 .chat__products .card { display: flex; flex-direction: column; gap: 0.25rem; }
 button.badge { cursor: pointer; font: inherit; }
+
+/* Phase 6: market selector and estimates */
+.market-selector { display: flex; gap: 0.35rem; align-items: center; }
+.select--small { padding: 0.3rem 0.5rem; font-size: 0.85rem; min-height: 0; }
+.estimate { font-size: 0.8rem; font-weight: 400; color: var(--muted, #555); white-space: nowrap; }
+.estimate abbr { text-decoration: none; }

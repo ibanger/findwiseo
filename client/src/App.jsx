@@ -20,6 +20,10 @@ import Privacy from './pages/Privacy.jsx';
 import Terms from './pages/Terms.jsx';
 import AffiliateDisclosure from './pages/AffiliateDisclosure.jsx';
 import NotFound from './pages/NotFound.jsx';
+import VerifyEmail from './pages/VerifyEmail.jsx';
+import ForgotPassword from './pages/ForgotPassword.jsx';
+import ResetPassword from './pages/ResetPassword.jsx';
+import Unsubscribe from './pages/Unsubscribe.jsx';
 import ErrorBoundary from './components/ErrorBoundary.jsx';
 
 export default function App() {
@@ -37,6 +41,10 @@ export default function App() {
         <Route path="price-tracking" element={<PriceTracking />} />
         <Route path="login" element={<Login />} />
         <Route path="register" element={<Register />} />
+        <Route path="verify-email" element={<VerifyEmail />} />
+        <Route path="forgot-password" element={<ForgotPassword />} />
+        <Route path="reset-password" element={<ResetPassword />} />
+        <Route path="unsubscribe" element={<Unsubscribe />} />
         <Route path="about" element={<About />} />
         <Route path="contact" element={<Contact />} />
         <Route path="privacy" element={<Privacy />} />
