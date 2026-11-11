@@ -87,6 +87,7 @@ export default function Compare() {
                   <th>Feature</th>
                   {products.map((p) => (
                     <th key={p.id}>
+                      {p.imageUrl ? <img className="compare-thumb" src={p.imageUrl} alt="" loading="lazy" referrerPolicy="no-referrer" width="96" height="96" /> : null}
                       <Link to={`/product/${p.slug}`}>{p.name}</Link>
                       <div><button className="btn btn--ghost btn--small" style={{ marginTop: '0.4rem' }} onClick={() => setIds(ids.filter((x) => x !== p.id))}>Remove</button></div>
                     </th>

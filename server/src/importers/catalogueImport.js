@@ -18,17 +18,39 @@ export async function writeCatalogueRows(rows, { sourceFile }) {
     const categoryIds = new Map();
     const retailerIds = new Map();
 
+    // Creates or renames a category and returns its id. Parent links are set separately, below.
+    const upsertCategory = async (slug, name) => {
+      if (categoryIds.has(slug)) return categoryIds.get(slug);
+      const existing = await tx.query('SELECT id FROM categories WHERE slug = ? LIMIT 1', [slug]);
+      if (existing[0]) {
+        await tx.query('UPDATE categories SET name = ? WHERE id = ?', [name, existing[0].id]);
+        categoryIds.set(slug, existing[0].id);
+      } else {
+        const inserted = await tx.query('INSERT INTO categories (slug, name) VALUES (?, ?)', [slug, name]);
+        categoryIds.set(slug, inserted.insertId);
+        counts.categoriesCreated += 1;
+      }
+      return categoryIds.get(slug);
+    };
+    const parentLinked = new Set();
+
     for (const row of rows) {
-      if (row.categorySlug && !categoryIds.has(row.categorySlug)) {
-        const existing = await tx.query('SELECT id FROM categories WHERE slug = ? LIMIT 1', [row.categorySlug]);
-        if (existing[0]) {
-          await tx.query('UPDATE categories SET name = ? WHERE id = ?', [row.categoryName, existing[0].id]);
-          categoryIds.set(row.categorySlug, existing[0].id);
-        } else {
-          const inserted = await tx.query('INSERT INTO categories (slug, name) VALUES (?, ?)', [row.categorySlug, row.categoryName]);
-          categoryIds.set(row.categorySlug, inserted.insertId);
-          counts.categoriesCreated += 1;
+      if (row.parentCategorySlug && !parentLinked.has(row.categorySlug)) {
+        const parentId = await upsertCategory(row.parentCategorySlug, row.parentCategoryName);
+        const childId = await upsertCategory(row.categorySlug, row.categoryName);
+        // Refuse a link that would make a loop (the parent already sits below this category).
+        let cursor = parentId;
+        for (let depth = 0; cursor && depth < 50; depth += 1) {
+          if (Number(cursor) === Number(childId)) {
+            throw new Error(`Line ${row.line}: making "${row.parentCategorySlug}" the parent of "${row.categorySlug}" would create a category loop`);
+          }
+          const up = await tx.query('SELECT parent_id FROM categories WHERE id = ?', [cursor]);
+          cursor = up[0] ? up[0].parent_id : null;
         }
+        await tx.query('UPDATE categories SET parent_id = ? WHERE id = ?', [parentId, childId]);
+        parentLinked.add(row.categorySlug);
+      } else if (row.categorySlug) {
+        await upsertCategory(row.categorySlug, row.categoryName);
       }
 
       if (!retailerIds.has(row.retailerSlug)) {

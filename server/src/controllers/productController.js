@@ -1,4 +1,4 @@
-import { searchProducts, getProductBySlug, getProductsForComparison, getPriceHistory, listCategories, listBrands } from '../services/productService.js';
+import { searchProducts, getProductBySlug, getProductsForComparison, getPriceHistory, listCategories, listBrands, suggestProducts, listRetailers } from '../services/productService.js';
 
 export async function search(req, res) {
   res.json(await searchProducts(req.query));
@@ -23,4 +23,12 @@ export async function categories(req, res) {
 
 export async function brands(req, res) {
   res.json({ brands: await listBrands() });
+}
+
+export async function suggest(req, res) {
+  res.json({ suggestions: await suggestProducts(req.query.q) });
+}
+
+export async function retailers(req, res) {
+  res.json({ retailers: await listRetailers() });
 }

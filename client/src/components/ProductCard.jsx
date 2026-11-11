@@ -6,7 +6,7 @@ export default function ProductCard({ product }) {
   return (
     <article className="card">
       {product.imageUrl ? (
-        <img src={product.imageUrl} alt="" loading="lazy" />
+        <img src={product.imageUrl} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" width="320" height="240" />
       ) : null}
       <div className="row" style={{ justifyContent: 'space-between' }}>
         {product.brand ? <span className="muted" style={{ fontSize: '0.85rem' }}>{product.brand}</span> : <span />}

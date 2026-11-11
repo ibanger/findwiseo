@@ -5,6 +5,7 @@ import { useAuth } from '../lib/AuthContext.jsx';
 import { setPageMeta } from '../lib/seo.js';
 import { addToCompare, getCompareIds, onCompareChange } from '../lib/compareTray.js';
 import PriceHistoryChart from '../components/PriceHistoryChart.jsx';
+import PriceAlertForm from '../components/PriceAlertForm.jsx';
 
 export default function ProductDetail() {
   const { slug } = useParams();
@@ -116,6 +117,11 @@ export default function ProductDetail() {
                 : <button className="btn btn--ghost" onClick={compare}>Add to compare</button>}
             </div>
             {notice ? <p className="notice" role="status">{notice}</p> : null}
+            <PriceAlertForm
+              productId={product.id}
+              signedIn={Boolean(user)}
+              bestOffer={product.offers.find((o) => o.inStock && o.currency === MARKET_CURRENCY) || null}
+            />
           </div>
         </div>
 

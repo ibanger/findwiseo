@@ -150,3 +150,5 @@ th { color: var(--text); font-weight: 600; background: var(--bg); }
 .checkbox-inline { display: inline-flex; align-items: center; gap: 0.5rem; font-size: 0.95rem; padding-top: 1.6rem; }
 .compare-tray { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
 details > summary { cursor: pointer; margin: 0.75rem 0; }
+.compare-thumb { display: block; width: 96px; height: 96px; object-fit: contain; margin-bottom: 0.4rem; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }
+.card img { width: 100%; height: auto; }

@@ -1,13 +1,19 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../lib/api.js';
+import { categoryAncestors, categoryChildren } from '../lib/categories.js';
 import ProductCard from '../components/ProductCard.jsx';
+import Pagination from '../components/Pagination.jsx';
+
+const PAGE_SIZE = 24;
 
 export default function Discovery() {
   const { category } = useParams();
+  const [params, setParams] = useSearchParams();
+  const page = Math.max(1, Number(params.get('page')) || 1);
   const [categories, setCategories] = useState([]);
   const [categoriesLoaded, setCategoriesLoaded] = useState(false);
-  const [products, setProducts] = useState(null);
+  const [result, setResult] = useState(null);
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -18,13 +24,18 @@ export default function Discovery() {
   }, []);
 
   useEffect(() => {
-    setProducts(null);
-    api('/api/products/search', { query: { category, pageSize: 24 } })
-      .then((d) => setProducts(d.items))
-      .catch(() => setError('Could not load products.'));
-  }, [category]);
+    let active = true;
+    setResult(null);
+    // The API includes products in subcategories of the chosen category.
+    api('/api/products/search', { query: { category, page, pageSize: PAGE_SIZE, sort: 'name' } })
+      .then((d) => active && setResult(d))
+      .catch(() => active && setError('Could not load products.'));
+    return () => { active = false; };
+  }, [category, page]);
 
   const current = useMemo(() => categories.find((c) => c.slug === category), [categories, category]);
+  const ancestors = useMemo(() => categoryAncestors(categories, category), [categories, category]);
+  const children = useMemo(() => categoryChildren(categories, category).filter((c) => c.productCount > 0), [categories, category]);
 
   // An unknown category slug must not be presented as "All categories" with an empty list.
   if (category && categoriesLoaded && !error && !current) {
@@ -43,21 +54,30 @@ export default function Discovery() {
   return (
     <section className="section">
       <div className="container stack">
-        <p className="eyebrow">Discover</p>
+        <nav className="muted" style={{ fontSize: '0.9rem' }} aria-label="Breadcrumb">
+          <Link to="/discover">Discover</Link>
+          {ancestors.map((a) => <span key={a.id}> / <Link to={`/discover/${a.slug}`}>{a.name}</Link></span>)}
+          {current ? <span> / {current.name}</span> : null}
+        </nav>
         <h1>{current ? current.name : 'All categories'}</h1>
-        <div className="row" role="navigation" aria-label="Categories">
-          <Link className="badge" to="/discover">All</Link>
-          {categories.map((c) => (
-            <Link key={c.id} className="badge" to={`/discover/${c.slug}`}>{c.name}</Link>
-          ))}
-        </div>
+        {children.length ? (
+          <div className="row" role="navigation" aria-label={current ? `Subcategories of ${current.name}` : 'Categories'}>
+            {children.map((c) => (
+              <Link key={c.id} className="badge" to={`/discover/${c.slug}`}>{c.name} ({c.productCount})</Link>
+            ))}
+          </div>
+        ) : null}
         {error ? <p className="error">{error}</p> : null}
-        {products === null && !error ? <p className="muted">Loading products…</p> : null}
-        {products && products.length === 0 ? (
+        {result === null && !error ? <p className="muted">Loading products…</p> : null}
+        {result && result.items.length === 0 ? (
           <div className="empty"><p>No products in this view yet.</p></div>
         ) : null}
-        {products && products.length > 0 ? (
-          <div className="grid">{products.map((p) => <ProductCard key={p.id} product={p} />)}</div>
+        {result && result.items.length > 0 ? (
+          <>
+            <p className="muted">{result.total} {result.total === 1 ? 'product' : 'products'}</p>
+            <div className="grid">{result.items.map((p) => <ProductCard key={p.id} product={p} />)}</div>
+            <Pagination page={page} total={result.total} pageSize={PAGE_SIZE} onPage={(n) => setParams(n > 1 ? { page: String(n) } : {})} />
+          </>
         ) : null}
       </div>
     </section>

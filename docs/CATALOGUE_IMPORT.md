@@ -43,6 +43,8 @@ A blank template with only the header row is at `server/import-templates/catalog
 | `description` | no | Free text. |
 | `specs_json` | no | A JSON object, e.g. `{"ram":"8GB"}`. Arrays are rejected. |
 | `gtin` | no | EAN-13, UPC-12, GTIN-8 or GTIN-14 with a correct check digit. Stored as 14 digits. |
+| `parent_category_slug` | no | Makes `category_slug` a subcategory of this category. Must be given together with `parent_category_name` and `category_slug`. A link that would create a loop stops the import. |
+| `parent_category_name` | no | See `parent_category_slug`. |
 
 Each `product_slug` + `retailer_slug` pair may appear only once in the file.
 

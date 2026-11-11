@@ -13,7 +13,7 @@ export const REQUIRED_COLUMNS = [
   'in_stock',
 ];
 
-export const OPTIONAL_COLUMNS = ['brand', 'category_slug', 'category_name', 'description', 'image_url', 'specs_json', 'gtin'];
+export const OPTIONAL_COLUMNS = ['brand', 'category_slug', 'category_name', 'description', 'image_url', 'specs_json', 'gtin', 'parent_category_slug', 'parent_category_name'];
 
 // GTIN (EAN-13, UPC-12, GTIN-8, GTIN-14) with the GS1 check digit verified, returned as 14 digits.
 // Normalising to 14 digits makes a UPC-12 and the EAN-13 of the same product compare equal.
@@ -182,6 +182,14 @@ export function validateCatalogueRecords({ headers, records }) {
     if (hasCategorySlug !== hasCategoryName) fail('category_slug', 'category_slug and category_name must be given together');
     if (hasCategorySlug && !isSlug(v.category_slug)) fail('category_slug', 'Use lowercase letters, digits and hyphens only');
 
+    // Optional parent category, which makes category_slug a subcategory.
+    const hasParentSlug = Boolean(v.parent_category_slug);
+    const hasParentName = Boolean(v.parent_category_name);
+    if (hasParentSlug !== hasParentName) fail('parent_category_slug', 'parent_category_slug and parent_category_name must be given together');
+    if (hasParentSlug && !hasCategorySlug) fail('parent_category_slug', 'A parent category needs category_slug as well');
+    if (hasParentSlug && !isSlug(v.parent_category_slug)) fail('parent_category_slug', 'Use lowercase letters, digits and hyphens only');
+    if (hasParentSlug && v.parent_category_slug === v.category_slug) fail('parent_category_slug', 'A category cannot be its own parent');
+
     const offerKey = `${v.product_slug}|${v.retailer_slug}`;
     if (v.product_slug && v.retailer_slug) {
       if (seenOffers.has(offerKey)) {
@@ -199,6 +207,8 @@ export function validateCatalogueRecords({ headers, records }) {
         brand: v.brand || '',
         categorySlug: v.category_slug || '',
         categoryName: v.category_name || '',
+        parentCategorySlug: v.parent_category_slug || '',
+        parentCategoryName: v.parent_category_name || '',
         description: v.description || '',
         imageUrl: v.image_url || '',
         specsJson: specs.ok && specs.value ? JSON.stringify(specs.value) : '',
@@ -206,7 +216,7 @@ export function validateCatalogueRecords({ headers, records }) {
       };
       const previous = productFacts.get(v.product_slug);
       if (previous && JSON.stringify(previous.facts) !== JSON.stringify(facts)) {
-        fail('product_name', 'Same product_slug has different attributes (name, brand, category, description, image or specs) on another line');
+        fail('product_name', 'Same product_slug has different attributes (name, brand, category, parent category, description, image, specs or GTIN) on another line');
       } else {
         productFacts.set(v.product_slug, { facts });
       }
@@ -237,6 +247,8 @@ export function validateCatalogueRecords({ headers, records }) {
       specs: specs.value,
       categorySlug: hasCategorySlug ? v.category_slug : null,
       categoryName: hasCategoryName ? v.category_name : null,
+      parentCategorySlug: hasParentSlug ? v.parent_category_slug : null,
+      parentCategoryName: hasParentName ? v.parent_category_name : null,
       retailerSlug: v.retailer_slug,
       retailerName: v.retailer_name,
       retailerWebsiteUrl: retailerWebsite,

@@ -68,12 +68,14 @@ Rate-limit counters are held in memory, so they apply per server process. A mult
 | POST | `/api/auth/logout` | no | Clear session cookie |
 | GET | `/api/auth/me` | optional | Current user or null |
 | PATCH | `/api/auth/profile` | yes | Change display name |
-| GET | `/api/products/search` | no | Search: `q`, `category`, `brand`, `minPrice`, `maxPrice`, `currency`, `inStock`, `sort`, pagination |
+| GET | `/api/products/search` | no | Search: `q` (FULLTEXT, relevance-ranked; LIKE fallback for short terms), `category` (includes subcategories), `brand`, `retailer`, `minPrice`, `maxPrice`, `currency`, `inStock`, `sort`, pagination |
+| GET | `/api/products/suggest?q=` | no | Autocomplete: up to 8 catalogue product names and brands |
 | GET | `/api/products/compare?ids=` | no | Compare 2 to 4 products |
 | GET | `/api/products/:slug` | no | Product with offers and specs |
 | GET | `/api/products/:slug/price-history` | no | Recorded price points, up to 365 days |
 | GET | `/api/categories` | no | Categories with product counts |
 | GET | `/api/brands` | no | Brands with product counts |
+| GET | `/api/retailers` | no | Active retailers with current offers, for the retailer filter |
 | GET | `/api/deals` | no | Active, unexpired coupons |
 | GET | `/api/offers/:offerId/out` | optional | Record click, convert to a Cuelinks link with sub ID `fw<clickId>` when affiliated, else return the retailer URL |
 | GET / POST | `/api/wishlist` | yes | List or add |

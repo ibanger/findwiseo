@@ -2,6 +2,7 @@ import { query } from '../db/pool.js';
 import { env } from '../config/env.js';
 import { notFound } from '../utils/httpError.js';
 import { escapeLike } from '../utils/sql.js';
+import { buildFulltextQuery, searchTokens } from '../utils/search.js';
 
 // Best (lowest) current offer per product, used for list prices, price filters and sorting.
 // - Only offers in ONE currency are compared, so a USD price is never treated as cheaper than an INR price.
@@ -50,14 +51,35 @@ export async function searchProducts(filters) {
   // The BEST_OFFER_JOIN placeholders come first in the SQL, so their values are the first parameters.
   const params = bestOfferParams(currency);
 
-  if (filters.q) {
+  // Full-text search (migration 004) when the query has an indexable word; otherwise a literal LIKE match,
+  // which still finds short codes such as "4K" or "S2" that the full-text index does not hold.
+  const ftQuery = filters.q ? buildFulltextQuery(filters.q) : null;
+  if (ftQuery) {
+    where.push(`MATCH(p.name, p.brand, p.description) AGAINST (? IN BOOLEAN MODE)`);
+    params.push(ftQuery);
+  } else if (filters.q) {
     where.push('(p.name LIKE ? OR p.brand LIKE ?)');
     const like = `%${escapeLike(filters.q)}%`;
     params.push(like, like);
   }
   if (filters.category) {
-    where.push('c.slug = ?');
+    // The category and every subcategory below it, at any depth.
+    where.push(`p.category_id IN (
+      WITH RECURSIVE tree AS (
+        SELECT id FROM categories WHERE slug = ?
+        UNION ALL
+        SELECT child.id FROM categories child JOIN tree ON child.parent_id = tree.id
+      )
+      SELECT id FROM tree)`);
     params.push(filters.category);
+  }
+  if (filters.retailer) {
+    // Products that this retailer currently offers (active retailer, fresh price, any currency).
+    where.push(`EXISTS (
+      SELECT 1 FROM product_offers o
+      JOIN retailers r ON r.id = o.retailer_id AND r.is_active = 1
+      WHERE o.product_id = p.id AND r.slug = ? AND ${FRESH_OFFER_CONDITION})`);
+    params.push(filters.retailer, env.catalogue.offerMaxAgeHours);
   }
   if (filters.brand) {
     where.push('p.brand = ?');
@@ -77,11 +99,13 @@ export async function searchProducts(filters) {
 
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
   const orderSql = {
-    relevance: 'p.name ASC',
+    // Relevance is the full-text score when there is a full-text query; otherwise alphabetical.
+    relevance: ftQuery ? 'MATCH(p.name, p.brand, p.description) AGAINST (? IN BOOLEAN MODE) DESC, p.name ASC' : 'p.name ASC',
     name: 'p.name ASC',
-    price_asc: 'best.best_price_cents IS NULL, best.best_price_cents ASC',
-    price_desc: 'best.best_price_cents IS NULL, best.best_price_cents DESC',
+    price_asc: 'best.best_price_cents IS NULL, best.best_price_cents ASC, p.name ASC',
+    price_desc: 'best.best_price_cents IS NULL, best.best_price_cents DESC, p.name ASC',
   }[filters.sort];
+  const orderParams = filters.sort === 'relevance' && ftQuery ? [ftQuery] : [];
 
   const limit = filters.pageSize;
   const offset = (filters.page - 1) * filters.pageSize;
@@ -105,7 +129,7 @@ export async function searchProducts(filters) {
      ${whereSql}
      ORDER BY ${orderSql}
      LIMIT ? OFFSET ?`,
-    [...params, limit, offset],
+    [...params, ...orderParams, limit, offset],
   );
 
   return {
@@ -226,10 +250,17 @@ export async function getPriceHistory(productSlug, days) {
 }
 
 export async function listCategories() {
+  // productCount includes products in subcategories, so a parent never looks empty when its children are not.
   const rows = await query(
-    `SELECT c.id, c.slug, c.name, c.parent_id, COUNT(p.id) AS product_count
+    `WITH RECURSIVE tree AS (
+       SELECT id AS root_id, id FROM categories
+       UNION ALL
+       SELECT tree.root_id, child.id FROM categories child JOIN tree ON child.parent_id = tree.id
+     )
+     SELECT c.id, c.slug, c.name, c.parent_id, COUNT(p.id) AS product_count
      FROM categories c
-     LEFT JOIN products p ON p.category_id = c.id
+     JOIN tree ON tree.root_id = c.id
+     LEFT JOIN products p ON p.category_id = tree.id
      GROUP BY c.id, c.slug, c.name, c.parent_id
      ORDER BY c.name ASC`,
   );
@@ -265,4 +296,42 @@ function parseJson(value) {
     }
   }
   return value;
+}
+
+// Autocomplete: up to `limit` product names and brands from the catalogue that start with the typed words.
+// Uses the full-text index when possible; short input (one or two characters) matches name and brand prefixes.
+export async function suggestProducts(text, limit = 8) {
+  const ftQuery = buildFulltextQuery(text);
+  const prefix = `${escapeLike(searchTokens(text).join(' '))}%`;
+  const products = ftQuery
+    ? await query(
+      `SELECT p.slug, p.name FROM products p
+       WHERE MATCH(p.name, p.brand, p.description) AGAINST (? IN BOOLEAN MODE)
+       ORDER BY MATCH(p.name, p.brand, p.description) AGAINST (? IN BOOLEAN MODE) DESC, p.name ASC
+       LIMIT ?`,
+      [ftQuery, ftQuery, limit],
+    )
+    : await query('SELECT p.slug, p.name FROM products p WHERE p.name LIKE ? ORDER BY p.name ASC LIMIT ?', [prefix, limit]);
+  const brands = await query(
+    `SELECT brand, COUNT(*) AS n FROM products WHERE brand LIKE ? GROUP BY brand ORDER BY n DESC, brand ASC LIMIT 3`,
+    [prefix],
+  );
+  return [
+    ...brands.map((b) => ({ type: 'brand', label: b.brand })),
+    ...products.map((p) => ({ type: 'product', label: p.name, slug: p.slug })),
+  ].slice(0, limit);
+}
+
+// Active retailers with the number of products they currently offer (fresh prices only), for the retailer filter.
+export async function listRetailers() {
+  const rows = await query(
+    `SELECT r.slug, r.name, COUNT(DISTINCT o.product_id) AS product_count
+     FROM retailers r
+     JOIN product_offers o ON o.retailer_id = r.id AND ${FRESH_OFFER_CONDITION}
+     WHERE r.is_active = 1
+     GROUP BY r.id, r.slug, r.name
+     ORDER BY r.name ASC`,
+    [env.catalogue.offerMaxAgeHours],
+  );
+  return rows.map((r) => ({ slug: r.slug, name: r.name, productCount: Number(r.product_count) }));
 }

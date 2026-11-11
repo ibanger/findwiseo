@@ -436,6 +436,72 @@ test('the import CLI refuses test fixtures unless the opt-in and _test database 
   assert.match(withOptIn.stdout, /Dry run/);
 });
 
+// ---- Phase 4: full-text search, category tree, retailer filter, autocomplete ----
+
+test('full-text search ranks by relevance and needs every word', { skip }, async () => {
+  const base = gtinRow({ gtin: null, categorySlug: null, categoryName: null });
+  await writeCatalogueRows([
+    { ...base, productSlug: 'test-only-ft-kettle', productName: 'TEST ONLY Steel Kettle', description: 'TEST ONLY kettle kettle steel', productUrl: 'https://test-only-shop-one.invalid/k1' },
+    { ...base, productSlug: 'test-only-ft-mug', productName: 'TEST ONLY Steel Mug', description: 'TEST ONLY mug for a kettle set', productUrl: 'https://test-only-shop-one.invalid/k2' },
+  ], { sourceFile: 'test-only-ft' });
+
+  const both = await productService.searchProducts({ q: 'steel kettle', sort: 'relevance', page: 1, pageSize: 10 });
+  assert.deepEqual(both.items.map((i) => i.slug).slice(0, 2), ['test-only-ft-kettle', 'test-only-ft-mug'], 'the kettle ranks above the mug');
+  const allWords = await productService.searchProducts({ q: 'steel mug', sort: 'relevance', page: 1, pageSize: 10 });
+  assert.deepEqual(allWords.items.map((i) => i.slug), ['test-only-ft-mug']);
+  const prefix = await productService.searchProducts({ q: 'kett', sort: 'relevance', page: 1, pageSize: 10 });
+  assert.ok(prefix.items.some((i) => i.slug === 'test-only-ft-kettle'), 'prefix matching');
+  const stop = await productService.searchProducts({ q: 'the kettle', sort: 'relevance', page: 1, pageSize: 10 });
+  assert.ok(stop.total >= 1, 'a stopword in the query does not empty the results');
+});
+
+test('a category filter includes subcategories, and loops are refused', { skip }, async () => {
+  const base = gtinRow({ gtin: null });
+  await writeCatalogueRows([{
+    ...base, productSlug: 'test-only-headphones-1', productName: 'TEST ONLY Headphones', productUrl: 'https://test-only-shop-one.invalid/h1',
+    categorySlug: 'test-only-headphones', categoryName: 'TEST ONLY Headphones', parentCategorySlug: 'test-only-audio', parentCategoryName: 'TEST ONLY Audio',
+  }], { sourceFile: 'test-only-cats-1' });
+  await writeCatalogueRows([{
+    ...base, productSlug: 'test-only-speaker-1', productName: 'TEST ONLY Speaker', productUrl: 'https://test-only-shop-one.invalid/s1',
+    categorySlug: 'test-only-audio', categoryName: 'TEST ONLY Audio', parentCategorySlug: 'test-only-electronics', parentCategoryName: 'TEST ONLY Electronics',
+  }], { sourceFile: 'test-only-cats-2' });
+
+  const top = await productService.searchProducts({ category: 'test-only-electronics', sort: 'name', page: 1, pageSize: 10 });
+  assert.deepEqual(top.items.map((i) => i.slug).sort(), ['test-only-headphones-1', 'test-only-speaker-1']);
+  const leaf = await productService.searchProducts({ category: 'test-only-headphones', sort: 'name', page: 1, pageSize: 10 });
+  assert.deepEqual(leaf.items.map((i) => i.slug), ['test-only-headphones-1']);
+
+  const cats = await productService.listCategories();
+  const electronics = cats.find((c) => c.slug === 'test-only-electronics');
+  assert.equal(electronics.productCount, 2, 'parent counts include subcategory products');
+  assert.equal(cats.find((c) => c.slug === 'test-only-headphones').parentId, cats.find((c) => c.slug === 'test-only-audio').id);
+
+  await assert.rejects(() => writeCatalogueRows([{
+    ...base, productSlug: 'test-only-loop', productName: 'TEST ONLY Loop', productUrl: 'https://test-only-shop-one.invalid/l',
+    categorySlug: 'test-only-electronics', categoryName: 'TEST ONLY Electronics', parentCategorySlug: 'test-only-headphones', parentCategoryName: 'TEST ONLY Headphones',
+  }], { sourceFile: 'test-only-cats-3' }), /category loop/);
+});
+
+test('the retailer filter keeps products that retailer currently offers', { skip }, async () => {
+  const two = await productService.searchProducts({ retailer: 'test-only-shop-two', sort: 'name', page: 1, pageSize: 50 });
+  assert.ok(two.items.length >= 1);
+  for (const item of two.items) {
+    const detail = await productService.getProductBySlug(item.slug);
+    assert.ok(detail.offers.some((o) => o.retailer.slug === 'test-only-shop-two'));
+  }
+  const retailers = await productService.listRetailers();
+  assert.ok(retailers.find((r) => r.slug === 'test-only-shop-two').productCount >= 1);
+});
+
+test('autocomplete returns catalogue product names and brands', { skip }, async () => {
+  const s = await productService.suggestProducts('steel ket');
+  assert.ok(s.some((x) => x.type === 'product' && x.slug === 'test-only-ft-kettle'));
+  const brand = await productService.suggestProducts('TEST ONLY Br');
+  assert.ok(brand.some((x) => x.type === 'brand' && x.label === 'TEST ONLY Brand'));
+  const short = await productService.suggestProducts('TE');
+  assert.ok(short.length > 0, 'two characters use the prefix fallback');
+});
+
 // ---- Phase 3: Cuelinks click tracking, campaigns, offers, transactions and postbacks ----
 // The Cuelinks API is replaced by a test double that returns the documented response shapes with TEST-ONLY values.
 // These tests run last because they register an affiliate adapter for a test-only retailer.

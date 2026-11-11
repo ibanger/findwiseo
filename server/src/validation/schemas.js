@@ -29,6 +29,7 @@ export const loginSchema = z.object({
 export const productSearchSchema = z.object({
   q: z.string().trim().max(200).optional(),
   category: z.string().trim().max(120).optional(),
+  retailer: z.string().trim().max(120).optional(),
   brand: z.string().trim().max(160).optional(),
   minPrice: z.coerce.number().int().nonnegative().optional(),
   maxPrice: z.coerce.number().int().nonnegative().optional(),
@@ -96,4 +97,8 @@ export const assistantQuerySchema = z.object({
 
 export const offerIdParam = z.object({
   offerId: z.coerce.number().int().positive(),
+});
+
+export const suggestSchema = z.object({
+  q: z.string().trim().min(1).max(100),
 });

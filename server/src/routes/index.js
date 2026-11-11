@@ -33,11 +33,13 @@ router.patch('/auth/profile', requireAuth, auth.validateUpdateProfile, wrap(auth
 
 // Catalogue
 router.get('/products/search', validate(s.productSearchSchema, 'query'), wrap(products.search));
+router.get('/products/suggest', validate(s.suggestSchema, 'query'), wrap(products.suggest));
 router.get('/products/compare', validate(s.compareSchema, 'query'), wrap(products.compare));
 router.get('/products/:slug', validate(s.slugParam, 'params'), wrap(products.getBySlug));
 router.get('/products/:slug/price-history', validate(s.slugParam, 'params'), validate(s.priceHistoryQuery, 'query'), wrap(products.priceHistory));
 router.get('/categories', wrap(products.categories));
 router.get('/brands', wrap(products.brands));
+router.get('/retailers', wrap(products.retailers));
 router.get('/deals', wrap(user.coupons));
 
 // Outbound click tracking (records the click, returns the URL to open)

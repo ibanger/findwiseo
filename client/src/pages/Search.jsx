@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useEffect, useMemo, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api, toMinorUnits, MARKET_CURRENCY } from '../lib/api.js';
+import { flattenCategoryTree } from '../lib/categories.js';
 import ProductCard from '../components/ProductCard.jsx';
+import Pagination from '../components/Pagination.jsx';
 
 const SORTS = [
   { value: 'relevance', label: 'Relevance' },
@@ -20,12 +22,16 @@ export default function Search() {
   const category = params.get('category') || '';
   const brand = params.get('brand') || '';
   const inStock = params.get('inStock') === 'true';
+  const retailer = params.get('retailer') || '';
+  const navigate = useNavigate();
 
   const [draft, setDraft] = useState(q);
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
   const [categories, setCategories] = useState([]);
   const [brands, setBrands] = useState([]);
+  const [retailers, setRetailers] = useState([]);
+  const [suggestions, setSuggestions] = useState([]);
 
   useEffect(() => setDraft(q), [q]);
 
@@ -33,7 +39,36 @@ export default function Search() {
   useEffect(() => {
     api('/api/categories').then((d) => setCategories(d.categories.filter((c) => c.productCount > 0))).catch(() => {});
     api('/api/brands').then((d) => setBrands(d.brands)).catch(() => {});
+    api('/api/retailers').then((d) => setRetailers(d.retailers)).catch(() => {});
   }, []);
+
+  const categoryOptions = useMemo(() => flattenCategoryTree(categories), [categories]);
+
+  // Autocomplete from catalogue names and brands, after a short pause in typing.
+  useEffect(() => {
+    const text = draft.trim();
+    if (text.length < 2 || text === q) {
+      setSuggestions([]);
+      return undefined;
+    }
+    let active = true;
+    const timer = setTimeout(() => {
+      api('/api/products/suggest', { query: { q: text } })
+        .then((d) => active && setSuggestions(d.suggestions))
+        .catch(() => active && setSuggestions([]));
+    }, 200);
+    return () => { active = false; clearTimeout(timer); };
+  }, [draft, q]);
+
+  const onDraftChange = (value) => {
+    // Choosing a product suggestion goes straight to that product; anything else stays a search.
+    const product = suggestions.find((s) => s.type === 'product' && s.label === value);
+    if (product) {
+      navigate(`/product/${product.slug}`);
+      return;
+    }
+    setDraft(value);
+  };
 
   useEffect(() => {
     let active = true;
@@ -49,6 +84,7 @@ export default function Search() {
         maxPrice: toMinorUnits(maxPrice) ?? undefined,
         category: category || undefined,
         brand: brand || undefined,
+        retailer: retailer || undefined,
         inStock: inStock ? 'true' : undefined,
         page,
         pageSize: 20,
@@ -57,7 +93,7 @@ export default function Search() {
       .then((d) => active && setResult(d))
       .catch((e) => active && setError(e.message));
     return () => { active = false; };
-  }, [q, sort, minPrice, maxPrice, category, brand, inStock, page]);
+  }, [q, sort, minPrice, maxPrice, category, brand, retailer, inStock, page]);
 
   const update = (changes) => {
     const next = new URLSearchParams(params);
@@ -68,8 +104,6 @@ export default function Search() {
     if (!('page' in changes)) next.delete('page');
     setParams(next);
   };
-
-  const totalPages = result ? Math.max(1, Math.ceil(result.total / result.pageSize)) : 1;
 
   return (
     <section className="section">
@@ -83,7 +117,10 @@ export default function Search() {
         >
           <div className="field" style={{ flex: '2 1 260px' }}>
             <label htmlFor="q">Product or brand</label>
-            <input id="q" className="input" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="e.g. headphones" />
+            <input id="q" className="input" value={draft} onChange={(e) => onDraftChange(e.target.value)} placeholder="e.g. headphones" list="search-suggestions" autoComplete="off" />
+            <datalist id="search-suggestions">
+              {suggestions.map((s) => <option key={`${s.type}:${s.label}`} value={s.label}>{s.type === 'brand' ? 'Brand' : 'Product'}</option>)}
+            </datalist>
           </div>
           <div className="field">
             <label htmlFor="min">Min price ({MARKET_CURRENCY})</label>
@@ -97,7 +134,7 @@ export default function Search() {
             <label htmlFor="category">Category</label>
             <select id="category" className="select" value={category} onChange={(e) => update({ category: e.target.value })}>
               <option value="">All categories</option>
-              {categories.map((c) => <option key={c.id} value={c.slug}>{c.name}</option>)}
+              {categoryOptions.map((c) => <option key={c.id} value={c.slug}>{`${'\u00a0\u00a0'.repeat(c.depth)}${c.name}`}</option>)}
             </select>
           </div>
           <div className="field">
@@ -105,6 +142,13 @@ export default function Search() {
             <select id="brand" className="select" value={brand} onChange={(e) => update({ brand: e.target.value })}>
               <option value="">All brands</option>
               {brands.map((b) => <option key={b.brand} value={b.brand}>{b.brand}</option>)}
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="retailer">Retailer</label>
+            <select id="retailer" className="select" value={retailer} onChange={(e) => update({ retailer: e.target.value })}>
+              <option value="">All retailers</option>
+              {retailers.map((r) => <option key={r.slug} value={r.slug}>{r.name}</option>)}
             </select>
           </div>
           <label className="checkbox-inline">
@@ -127,13 +171,9 @@ export default function Search() {
         ) : null}
         {result && result.items.length > 0 ? (
           <>
-            <p className="muted">{result.total} results</p>
+            <p className="muted" aria-live="polite">{result.total} {result.total === 1 ? 'result' : 'results'}</p>
             <div className="grid">{result.items.map((p) => <ProductCard key={p.id} product={p} />)}</div>
-            <nav className="row" aria-label="Pagination" style={{ justifyContent: 'center', marginTop: '1.5rem' }}>
-              <button className="btn btn--ghost btn--small" disabled={page <= 1} onClick={() => update({ page: String(page - 1) })}>Previous</button>
-              <span className="muted">Page {page} of {totalPages}</span>
-              <button className="btn btn--ghost btn--small" disabled={page >= totalPages} onClick={() => update({ page: String(page + 1) })}>Next</button>
-            </nav>
+            <Pagination page={page} total={result.total} pageSize={result.pageSize} onPage={(n) => update({ page: String(n) })} />
           </>
         ) : null}
       </div>
