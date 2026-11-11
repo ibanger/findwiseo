@@ -1,0 +1,4 @@
+product_slug,product_name,brand,category_slug,category_name,retailer_slug,retailer_name,retailer_website_url,product_url,price,currency,in_stock,image_url,description,specs_json
+test-only-phone-a,TEST ONLY Product A,TEST ONLY Brand,test-only-category,TEST ONLY Category,test-only-shop-one,TEST ONLY Shop One,https://test-only-shop-one.invalid,https://test-only-shop-one.invalid/p/a,1000.00,INR,true,,TEST ONLY fixture row,"{""test"":""only""}"
+test-only-phone-a,TEST ONLY Product A,TEST ONLY Brand,test-only-category,TEST ONLY Category,test-only-shop-two,TEST ONLY Shop Two,https://test-only-shop-two.invalid,https://test-only-shop-two.invalid/p/a,1099.50,INR,false,,TEST ONLY fixture row,"{""test"":""only""}"
+test-only-phone-b,TEST ONLY Product B,TEST ONLY Brand,test-only-category,TEST ONLY Category,test-only-shop-one,TEST ONLY Shop One,https://test-only-shop-one.invalid,https://test-only-shop-one.invalid/p/b,2499,INR,true,,TEST ONLY fixture row,

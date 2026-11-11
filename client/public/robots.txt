@@ -1,0 +1,7 @@
+User-agent: *
+Disallow: /api/
+Disallow: /login
+Disallow: /wishlist
+Disallow: /dashboard
+Disallow: /profile
+Allow: /

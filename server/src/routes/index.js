@@ -1,0 +1,62 @@
+import { Router } from 'express';
+import * as auth from '../controllers/authController.js';
+import * as products from '../controllers/productController.js';
+import * as user from '../controllers/userController.js';
+import { requireAuth } from '../middleware/auth.js';
+import { authLimiter } from '../middleware/rateLimit.js';
+import { validate } from '../middleware/validate.js';
+import { issueCsrfToken } from '../middleware/csrf.js';
+import { checkDatabase } from '../db/pool.js';
+import * as s from '../validation/schemas.js';
+
+const router = Router();
+
+// Express 4 does not catch rejected promises from async handlers, so wrap them.
+const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+
+router.get('/health', wrap(async (req, res) => {
+  await checkDatabase();
+  res.json({ status: 'ok', database: 'ok' });
+}));
+
+router.get('/csrf', (req, res) => {
+  res.json({ csrfToken: issueCsrfToken(req, res) });
+});
+
+// Auth
+router.post('/auth/register', authLimiter, validate(s.registerSchema), wrap(auth.register));
+router.post('/auth/login', authLimiter, validate(s.loginSchema), wrap(auth.login));
+router.post('/auth/logout', auth.logout);
+router.get('/auth/me', wrap(auth.me));
+router.patch('/auth/profile', requireAuth, auth.validateUpdateProfile, wrap(auth.updateProfile));
+
+// Catalogue
+router.get('/products/search', validate(s.productSearchSchema, 'query'), wrap(products.search));
+router.get('/products/compare', validate(s.compareSchema, 'query'), wrap(products.compare));
+router.get('/products/:slug', validate(s.slugParam, 'params'), wrap(products.getBySlug));
+router.get('/products/:slug/price-history', validate(s.slugParam, 'params'), validate(s.priceHistoryQuery, 'query'), wrap(products.priceHistory));
+router.get('/categories', wrap(products.categories));
+router.get('/brands', wrap(products.brands));
+router.get('/deals', wrap(user.coupons));
+
+// Outbound click tracking (records the click, returns the URL to open)
+router.get('/offers/:offerId/out', validate(s.offerIdParam, 'params'), wrap(user.outboundClick));
+
+// Authenticated user data
+router.get('/wishlist', requireAuth, wrap(user.wishlist));
+router.post('/wishlist', requireAuth, validate(s.wishlistAddSchema), wrap(user.addWishlistItem));
+router.delete('/wishlist/:id', requireAuth, validate(s.productIdParam, 'params'), wrap(user.removeWishlistItem));
+
+router.get('/alerts', requireAuth, wrap(user.alerts));
+router.post('/alerts', requireAuth, validate(s.alertCreateSchema), wrap(user.addAlert));
+router.delete('/alerts/:id', requireAuth, validate(s.productIdParam, 'params'), wrap(user.removeAlert));
+
+router.get('/preferences', requireAuth, wrap(user.preferences));
+router.put('/preferences', requireAuth, validate(s.preferencesSchema), wrap(user.savePreferences));
+
+// Assistant (not connected yet) and contact form
+router.get('/assistant/status', wrap(user.assistantStatus));
+router.post('/assistant/query', validate(s.assistantQuerySchema), wrap(user.assistantQuery));
+router.post('/contact', validate(s.contactSchema), wrap(user.contact));
+
+export default router;

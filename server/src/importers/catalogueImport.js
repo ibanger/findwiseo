@@ -1,0 +1,111 @@
+import { withTransaction } from '../db/pool.js';
+
+// Writes validated catalogue rows in one transaction. Either every row is stored or none is.
+// Only values from the authorised file are written. Price history gets a row only when a price is new or has changed.
+export async function writeCatalogueRows(rows, { sourceFile }) {
+  const counts = {
+    categoriesCreated: 0,
+    retailersCreated: 0,
+    productsCreated: 0,
+    productsUpdated: 0,
+    offersCreated: 0,
+    offersUpdated: 0,
+    priceHistoryRows: 0,
+  };
+
+  return withTransaction(async (tx) => {
+    const categoryIds = new Map();
+    const retailerIds = new Map();
+
+    for (const row of rows) {
+      if (row.categorySlug && !categoryIds.has(row.categorySlug)) {
+        const existing = await tx.query('SELECT id FROM categories WHERE slug = ? LIMIT 1', [row.categorySlug]);
+        if (existing[0]) {
+          await tx.query('UPDATE categories SET name = ? WHERE id = ?', [row.categoryName, existing[0].id]);
+          categoryIds.set(row.categorySlug, existing[0].id);
+        } else {
+          const inserted = await tx.query('INSERT INTO categories (slug, name) VALUES (?, ?)', [row.categorySlug, row.categoryName]);
+          categoryIds.set(row.categorySlug, inserted.insertId);
+          counts.categoriesCreated += 1;
+        }
+      }
+
+      if (!retailerIds.has(row.retailerSlug)) {
+        const existing = await tx.query('SELECT id FROM retailers WHERE slug = ? LIMIT 1', [row.retailerSlug]);
+        if (existing[0]) {
+          await tx.query('UPDATE retailers SET name = ?, website_url = ? WHERE id = ?', [row.retailerName, row.retailerWebsiteUrl, existing[0].id]);
+          retailerIds.set(row.retailerSlug, existing[0].id);
+        } else {
+          const inserted = await tx.query(
+            'INSERT INTO retailers (slug, name, website_url, is_active) VALUES (?, ?, ?, 1)',
+            [row.retailerSlug, row.retailerName, row.retailerWebsiteUrl],
+          );
+          retailerIds.set(row.retailerSlug, inserted.insertId);
+          counts.retailersCreated += 1;
+        }
+      }
+    }
+
+    // Products are handled per row, so each product is written once per line in the file.
+    const productIds = new Map();
+    for (const row of rows) {
+      if (productIds.has(row.productSlug)) continue;
+      const categoryId = row.categorySlug ? categoryIds.get(row.categorySlug) : null;
+      const specsJson = row.specs ? JSON.stringify(row.specs) : null;
+      const existing = await tx.query('SELECT id FROM products WHERE slug = ? LIMIT 1', [row.productSlug]);
+      if (existing[0]) {
+        await tx.query(
+          `UPDATE products SET name = ?, brand = ?, description = ?, image_url = ?, specs = ?, category_id = ?
+           WHERE id = ?`,
+          [row.productName, row.brand, row.description, row.imageUrl, specsJson, categoryId, existing[0].id],
+        );
+        productIds.set(row.productSlug, existing[0].id);
+        counts.productsUpdated += 1;
+      } else {
+        const inserted = await tx.query(
+          `INSERT INTO products (slug, name, brand, description, image_url, specs, category_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          [row.productSlug, row.productName, row.brand, row.description, row.imageUrl, specsJson, categoryId],
+        );
+        productIds.set(row.productSlug, inserted.insertId);
+        counts.productsCreated += 1;
+      }
+    }
+
+    for (const row of rows) {
+      const productId = productIds.get(row.productSlug);
+      const retailerId = retailerIds.get(row.retailerSlug);
+      const sourceRef = `${sourceFile}:${row.line}`;
+      const existing = await tx.query(
+        'SELECT id, price_cents FROM product_offers WHERE product_id = ? AND retailer_id = ? LIMIT 1',
+        [productId, retailerId],
+      );
+
+      if (existing[0]) {
+        await tx.query(
+          `UPDATE product_offers
+           SET price_cents = ?, currency = ?, product_url = ?, in_stock = ?, source_ref = ?, last_checked_at = NOW()
+           WHERE id = ?`,
+          [row.priceCents, row.currency, row.productUrl, row.inStock ? 1 : 0, sourceRef, existing[0].id],
+        );
+        counts.offersUpdated += 1;
+        if (Number(existing[0].price_cents) !== row.priceCents) {
+          await tx.query('INSERT INTO price_history (offer_id, price_cents) VALUES (?, ?)', [existing[0].id, row.priceCents]);
+          counts.priceHistoryRows += 1;
+        }
+      } else {
+        const inserted = await tx.query(
+          `INSERT INTO product_offers
+             (product_id, retailer_id, price_cents, currency, product_url, in_stock, source_ref, last_checked_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, NOW())`,
+          [productId, retailerId, row.priceCents, row.currency, row.productUrl, row.inStock ? 1 : 0, sourceRef],
+        );
+        counts.offersCreated += 1;
+        await tx.query('INSERT INTO price_history (offer_id, price_cents) VALUES (?, ?)', [inserted.insertId, row.priceCents]);
+        counts.priceHistoryRows += 1;
+      }
+    }
+
+    return counts;
+  });
+}

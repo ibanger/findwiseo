@@ -1,0 +1,21 @@
+# Dependencies
+node_modules/
+
+# Generated build output
+dist/
+coverage/
+client/public/sitemap.xml
+
+# Environment files and secrets (keep only the committed example)
+.env
+.env.*
+!.env.example
+.npmrc
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Logs and OS files
+*.log
+.DS_Store

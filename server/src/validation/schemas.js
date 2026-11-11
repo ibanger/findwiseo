@@ -1,0 +1,89 @@
+import { z } from 'zod';
+
+const email = z.string().trim().toLowerCase().email().max(255);
+// bcrypt only reads the first 72 bytes. Longer passwords would be silently truncated, so they are rejected.
+const password = z
+  .string()
+  .min(8, 'Password must be at least 8 characters')
+  .max(128)
+  .refine((value) => Buffer.byteLength(value, 'utf8') <= 72, 'Password must be at most 72 bytes');
+
+export const registerSchema = z.object({
+  email,
+  password,
+  displayName: z.string().trim().min(1).max(120),
+});
+
+export const loginSchema = z.object({
+  email,
+  password: z.string().min(1).max(128),
+});
+
+export const productSearchSchema = z.object({
+  q: z.string().trim().max(200).optional(),
+  category: z.string().trim().max(120).optional(),
+  brand: z.string().trim().max(160).optional(),
+  minPrice: z.coerce.number().int().nonnegative().optional(),
+  maxPrice: z.coerce.number().int().nonnegative().optional(),
+  sort: z.enum(['relevance', 'price_asc', 'price_desc', 'name']).default('relevance'),
+  page: z.coerce.number().int().min(1).max(1000).default(1),
+  pageSize: z.coerce.number().int().min(1).max(50).default(20),
+});
+
+export const compareSchema = z.object({
+  ids: z
+    .string()
+    .min(1)
+    .transform((value) => value.split(',').map((v) => Number(v.trim())))
+    .pipe(z.array(z.number().int().positive()).min(2, 'Select at least 2 products').max(4, 'Compare up to 4 products')),
+});
+
+export const productIdParam = z.object({
+  id: z.coerce.number().int().positive(),
+});
+
+export const priceHistoryQuery = z.object({
+  days: z.coerce.number().int().min(1).max(365).default(90),
+});
+
+export const slugParam = z.object({
+  slug: z.string().trim().min(1).max(220),
+});
+
+export const wishlistAddSchema = z.object({
+  productId: z.number().int().positive(),
+});
+
+export const alertCreateSchema = z.object({
+  productId: z.number().int().positive(),
+  targetPrice: z.number().int().positive(),
+});
+
+// Launch currency is INR. Other currencies are accepted for the international-ready schema.
+export const SUPPORTED_CURRENCIES = ['INR', 'USD', 'EUR', 'GBP'];
+
+export const preferencesSchema = z.object({
+  currency: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .refine((c) => SUPPORTED_CURRENCIES.includes(c), { message: `Currency must be one of ${SUPPORTED_CURRENCIES.join(', ')}` })
+    .optional(),
+  country: z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/, 'Country must be a 2-letter code').optional(),
+  emailNotifications: z.boolean().optional(),
+});
+
+export const contactSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  email,
+  message: z.string().trim().min(10).max(3000),
+});
+
+export const assistantQuerySchema = z.object({
+  question: z.string().trim().min(3).max(1000),
+  budget: z.number().int().positive().optional(),
+});
+
+export const offerIdParam = z.object({
+  offerId: z.coerce.number().int().positive(),
+});

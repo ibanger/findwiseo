@@ -1,0 +1,55 @@
+import bcrypt from 'bcryptjs';
+import { query, withTransaction } from '../db/pool.js';
+import { conflict, unauthorized } from '../utils/httpError.js';
+
+const BCRYPT_ROUNDS = 12;
+// Used to keep login timing similar whether or not the email exists. Generated at startup with the same cost factor,
+// so the work done for an unknown email matches a real check. A hand-written hash could fail fast and reveal which emails exist.
+const DUMMY_HASH = bcrypt.hashSync('timing-equaliser-not-a-password', BCRYPT_ROUNDS);
+
+export function publicUser(row) {
+  return { id: Number(row.id), email: row.email, displayName: row.display_name };
+}
+
+export async function registerUser({ email, password, displayName }) {
+  const existing = await query('SELECT id FROM users WHERE email = ? LIMIT 1', [email]);
+  if (existing.length > 0) throw conflict('An account with this email already exists');
+
+  const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
+  let userId;
+  try {
+    userId = await withTransaction(async (tx) => {
+      const result = await tx.query(
+        'INSERT INTO users (email, password_hash, display_name) VALUES (?, ?, ?)',
+        [email, passwordHash, displayName],
+      );
+      await tx.query('INSERT INTO user_preferences (user_id, currency, country) VALUES (?, ?, ?)', [result.insertId, 'INR', 'IN']);
+      return result.insertId;
+    });
+  } catch (error) {
+    // Two requests can pass the existence check at the same time. The unique index on email decides the winner.
+    if (error.code === 'ER_DUP_ENTRY') throw conflict('An account with this email already exists');
+    throw error;
+  }
+
+  return { id: Number(userId), email, displayName };
+}
+
+export async function authenticateUser({ email, password }) {
+  const rows = await query('SELECT id, email, display_name, password_hash FROM users WHERE email = ? LIMIT 1', [email]);
+  const row = rows[0];
+  const hashToCheck = row ? row.password_hash : DUMMY_HASH;
+  const valid = await bcrypt.compare(password, hashToCheck);
+  if (!row || !valid) throw unauthorized('Invalid email or password');
+  return publicUser(row);
+}
+
+export async function getUserById(id) {
+  const rows = await query('SELECT id, email, display_name FROM users WHERE id = ? LIMIT 1', [id]);
+  return rows[0] ? publicUser(rows[0]) : null;
+}
+
+export async function updateDisplayName(userId, displayName) {
+  await query('UPDATE users SET display_name = ? WHERE id = ?', [displayName, userId]);
+  return getUserById(userId);
+}
