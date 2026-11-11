@@ -81,3 +81,20 @@ test('production starts when every requirement is met', () => {
   });
   assert.equal(r.code, 0, r.err);
 });
+
+test('an unparseable JWT_EXPIRES_IN is refused, so token and cookie lifetimes cannot drift', () => {
+  for (const value of ['2 hours', '1.5h', '10', '0h']) {
+    const r = loadWith({ NODE_ENV: 'development', JWT_EXPIRES_IN: value });
+    assert.equal(r.code, 3, `expected refusal for ${value}`);
+    assert.match(r.err, /JWT_EXPIRES_IN/);
+  }
+});
+
+test('an unsupported DEFAULT_CURRENCY or malformed DEFAULT_COUNTRY is refused', () => {
+  const currency = loadWith({ NODE_ENV: 'development', DEFAULT_CURRENCY: 'XYZ' });
+  assert.equal(currency.code, 3);
+  assert.match(currency.err, /DEFAULT_CURRENCY/);
+  const country = loadWith({ NODE_ENV: 'development', DEFAULT_COUNTRY: 'IND' });
+  assert.equal(country.code, 3);
+  assert.match(country.err, /DEFAULT_COUNTRY/);
+});

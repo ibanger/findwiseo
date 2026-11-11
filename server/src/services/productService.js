@@ -1,16 +1,27 @@
 import { query } from '../db/pool.js';
+import { env } from '../config/env.js';
 import { notFound } from '../utils/httpError.js';
+import { escapeLike } from '../utils/sql.js';
 
-// Best (lowest) current offer per product, used for list prices and sorting.
-const BEST_OFFER_JOIN = `
+// Best (lowest) current offer per product, used for list prices, price filters and sorting.
+// - Only offers in ONE currency are compared, so a USD price is never treated as cheaper than an INR price.
+// - Only active retailers count, matching what the product page shows.
+// - The "from" price uses in-stock offers only; offers that are out of stock are still counted.
+// The subquery takes one placeholder: the currency. It must be the first value in the params array.
+export const BEST_OFFER_JOIN = `
   LEFT JOIN (
-    SELECT product_id, MIN(price_cents) AS best_price_cents, COUNT(*) AS offer_count
-    FROM product_offers
-    GROUP BY product_id
+    SELECT o.product_id,
+           MIN(CASE WHEN o.in_stock = 1 THEN o.price_cents END) AS best_price_cents,
+           COUNT(*) AS offer_count,
+           SUM(o.in_stock = 1) AS in_stock_offer_count
+    FROM product_offers o
+    JOIN retailers r ON r.id = o.retailer_id AND r.is_active = 1
+    WHERE o.currency = ?
+    GROUP BY o.product_id
   ) best ON best.product_id = p.id
 `;
 
-function mapProductSummary(row) {
+function mapProductSummary(row, currency) {
   return {
     id: Number(row.id),
     slug: row.slug,
@@ -18,18 +29,22 @@ function mapProductSummary(row) {
     brand: row.brand,
     imageUrl: row.image_url,
     category: row.category_slug ? { slug: row.category_slug, name: row.category_name } : null,
-    bestPriceCents: row.best_price_cents === null ? null : Number(row.best_price_cents),
+    bestPriceCents: row.best_price_cents === null || row.best_price_cents === undefined ? null : Number(row.best_price_cents),
+    currency,
     offerCount: Number(row.offer_count || 0),
+    inStockOfferCount: Number(row.in_stock_offer_count || 0),
   };
 }
 
 export async function searchProducts(filters) {
+  const currency = filters.currency || env.market.currency;
   const where = [];
-  const params = [];
+  // The BEST_OFFER_JOIN placeholder comes first in the SQL, so the currency is the first parameter.
+  const params = [currency];
 
   if (filters.q) {
     where.push('(p.name LIKE ? OR p.brand LIKE ?)');
-    const like = `%${filters.q}%`;
+    const like = `%${escapeLike(filters.q)}%`;
     params.push(like, like);
   }
   if (filters.category) {
@@ -72,7 +87,7 @@ export async function searchProducts(filters) {
   const rows = await query(
     `SELECT p.id, p.slug, p.name, p.brand, p.image_url,
             c.slug AS category_slug, c.name AS category_name,
-            best.best_price_cents, best.offer_count
+            best.best_price_cents, best.offer_count, best.in_stock_offer_count
      FROM products p
      LEFT JOIN categories c ON c.id = p.category_id
      ${BEST_OFFER_JOIN}
@@ -83,7 +98,8 @@ export async function searchProducts(filters) {
   );
 
   return {
-    items: rows.map(mapProductSummary),
+    items: rows.map((row) => mapProductSummary(row, currency)),
+    currency,
     page: filters.page,
     pageSize: filters.pageSize,
     total: Number(countRows[0].total),
@@ -172,7 +188,7 @@ export async function getPriceHistory(productSlug, days) {
   if (!product[0]) throw notFound('Product not found');
 
   const rows = await query(
-    `SELECT o.id AS offer_id, r.name AS retailer_name, h.price_cents, h.recorded_at
+    `SELECT o.id AS offer_id, o.currency, r.name AS retailer_name, h.price_cents, h.recorded_at
      FROM price_history h
      JOIN product_offers o ON o.id = h.offer_id
      JOIN retailers r ON r.id = o.retailer_id
@@ -188,6 +204,8 @@ export async function getPriceHistory(productSlug, days) {
       offerId: Number(row.offer_id),
       retailer: row.retailer_name,
       priceCents: Number(row.price_cents),
+      // History rows have no currency column; the offer's currency applies (the importer keeps it per offer).
+      currency: row.currency,
       recordedAt: row.recorded_at,
     })),
   };

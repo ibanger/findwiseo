@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, formatPrice } from '../lib/api.js';
+import { api, formatPrice, toMinorUnits, MARKET_CURRENCY } from '../lib/api.js';
 import { useAuth } from '../lib/AuthContext.jsx';
 
 // Price history lookup by product slug. Alerts are managed here for signed-in users.
@@ -31,10 +31,10 @@ export default function PriceTracking() {
 
   const createAlert = async (e) => {
     e.preventDefault();
-    const dollars = Number(alertPrice);
-    if (!productId || !dollars || dollars <= 0) return setNotice('Enter a target price above zero.');
+    const targetPrice = toMinorUnits(alertPrice);
+    if (!productId || targetPrice === null) return setNotice('Enter a target price above zero, with at most 2 decimals.');
     try {
-      await api('/api/alerts', { method: 'POST', body: { productId, targetPrice: Math.round(dollars * 100) } });
+      await api('/api/alerts', { method: 'POST', body: { productId, targetPrice } });
       setNotice('Price alert created.');
       setAlertPrice('');
     } catch (err) {
@@ -73,7 +73,7 @@ export default function PriceTracking() {
                       <tr key={i}>
                         <td>{new Date(p.recordedAt).toLocaleString()}</td>
                         <td>{p.retailer}</td>
-                        <td>{formatPrice(p.priceCents)}</td>
+                        <td>{formatPrice(p.priceCents, p.currency)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -85,7 +85,7 @@ export default function PriceTracking() {
               <form className="card narrow" onSubmit={createAlert} style={{ marginTop: '1.5rem' }}>
                 <h3>Alert me at a target price</h3>
                 <div className="field">
-                  <label htmlFor="target">Target price (USD)</label>
+                  <label htmlFor="target">Target price ({MARKET_CURRENCY})</label>
                   <input id="target" className="input" type="number" min="0.01" step="0.01" value={alertPrice} onChange={(e) => setAlertPrice(e.target.value)} required />
                 </div>
                 <button className="btn" type="submit">Create alert</button>

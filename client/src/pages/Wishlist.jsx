@@ -40,7 +40,7 @@ export default function Wishlist() {
                 {items.map((item) => (
                   <tr key={item.id}>
                     <td><Link to={`/product/${item.slug}`}>{item.name}</Link>{item.brand ? <div className="muted" style={{ fontSize: '0.85rem' }}>{item.brand}</div> : null}</td>
-                    <td>{formatPrice(item.bestPriceCents)}</td>
+                    <td>{formatPrice(item.bestPriceCents, item.currency)}</td>
                     <td><button className="btn btn--ghost btn--small" onClick={() => remove(item.productId)}>Remove</button></td>
                   </tr>
                 ))}

@@ -12,7 +12,8 @@
     "import:catalogue": "node scripts/import-catalogue.js",
     "test": "node --test",
     "test:db": "node --test integration/db.integration.mjs",
-    "check": "node --check src/index.js"
+    "check": "node --check src/index.js",
+    "check:env": "node scripts/check-env.js"
   },
   "engines": {
     "node": ">=20.12"

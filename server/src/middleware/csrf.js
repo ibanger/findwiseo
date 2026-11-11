@@ -27,10 +27,17 @@ export function csrfProtection(req, res, next) {
   if (SAFE_METHODS.has(req.method)) return next();
   const cookieToken = req.cookies?.[CSRF_COOKIE];
   const headerToken = req.get('x-csrf-token');
-  if (!cookieToken || !headerToken || cookieToken.length !== headerToken.length) {
+  if (typeof cookieToken !== 'string' || typeof headerToken !== 'string') {
     return next(forbidden('Invalid or missing CSRF token'));
   }
-  const match = crypto.timingSafeEqual(Buffer.from(cookieToken), Buffer.from(headerToken));
+  // Compare byte lengths, not string lengths: a multi-byte header of the same character count would make
+  // timingSafeEqual throw, turning a forged request into a 500 instead of a 403.
+  const cookieBytes = Buffer.from(cookieToken);
+  const headerBytes = Buffer.from(headerToken);
+  if (cookieBytes.length === 0 || cookieBytes.length !== headerBytes.length) {
+    return next(forbidden('Invalid or missing CSRF token'));
+  }
+  const match = crypto.timingSafeEqual(cookieBytes, headerBytes);
   if (!match) return next(forbidden('Invalid or missing CSRF token'));
   return next();
 }

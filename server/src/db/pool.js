@@ -17,6 +17,13 @@ export const pool = mysql.createPool({
   timezone: 'Z',
 });
 
+// mysql2 reads dates as UTC (timezone 'Z'). Pin every session to UTC as well, so NOW() and TIMESTAMP
+// conversions agree with it even on a server whose global time zone is not UTC.
+// The statement is queued on the new connection, so it runs before any query the application sends.
+pool.on('connection', (connection) => {
+  connection.query("SET time_zone = '+00:00'");
+});
+
 export async function query(sql, params = []) {
   const [rows] = await pool.query(sql, params);
   return rows;

@@ -1,20 +1,22 @@
 import { query } from '../db/pool.js';
+import { env } from '../config/env.js';
 import { conflict, notFound } from '../utils/httpError.js';
+import { BEST_OFFER_JOIN } from './productService.js';
 
 // Wishlist, price alerts, preferences and deals. Every query is scoped to the authenticated user where relevant.
 
 export async function getWishlist(userId) {
+  // Same best-price rule as search: one currency, active retailers, in-stock offers.
+  const currency = env.market.currency;
   const rows = await query(
     `SELECT w.id, w.created_at, p.id AS product_id, p.slug, p.name, p.brand, p.image_url,
             best.best_price_cents
      FROM wishlist_items w
      JOIN products p ON p.id = w.product_id
-     LEFT JOIN (
-       SELECT product_id, MIN(price_cents) AS best_price_cents FROM product_offers GROUP BY product_id
-     ) best ON best.product_id = p.id
+     ${BEST_OFFER_JOIN}
      WHERE w.user_id = ?
      ORDER BY w.created_at DESC`,
-    [userId],
+    [currency, userId],
   );
   return rows.map((row) => ({
     id: Number(row.id),
@@ -23,7 +25,8 @@ export async function getWishlist(userId) {
     name: row.name,
     brand: row.brand,
     imageUrl: row.image_url,
-    bestPriceCents: row.best_price_cents === null ? null : Number(row.best_price_cents),
+    bestPriceCents: row.best_price_cents === null || row.best_price_cents === undefined ? null : Number(row.best_price_cents),
+    currency,
     addedAt: row.created_at,
   }));
 }
@@ -85,7 +88,7 @@ export async function getPreferences(userId) {
     'SELECT currency, country, email_notifications FROM user_preferences WHERE user_id = ? LIMIT 1',
     [userId],
   );
-  const row = rows[0] || { currency: 'INR', country: 'IN', email_notifications: 1 };
+  const row = rows[0] || { currency: env.market.currency, country: env.market.country, email_notifications: 1 };
   return {
     currency: row.currency,
     country: row.country,
@@ -111,9 +114,9 @@ export async function updatePreferences(userId, changes) {
   if (sets.length) {
     await query(
       `INSERT INTO user_preferences (user_id, currency, country, email_notifications)
-       VALUES (?, COALESCE(?, 'INR'), COALESCE(?, 'IN'), COALESCE(?, 1))
+       VALUES (?, COALESCE(?, ?), COALESCE(?, ?), COALESCE(?, 1))
        ON DUPLICATE KEY UPDATE ${sets.join(', ')}`,
-      [userId, changes.currency ?? null, changes.country ?? null,
+      [userId, changes.currency ?? null, env.market.currency, changes.country ?? null, env.market.country,
         changes.emailNotifications === undefined ? null : changes.emailNotifications ? 1 : 0, ...params],
     );
   }

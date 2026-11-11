@@ -48,16 +48,16 @@ Production build: `cd client && SITE_URL=https://your-confirmed-domain.example n
 
 ## Status
 
-**Not yet verified end to end.** The build environment cannot reach the npm registry (the session's egress policy returns 403 for it), and it has no MySQL server or browser. So the following have **not** been run: `npm install`, the Vite production build, the database migration, the CSV write path, the six HTTP tests, and browser checks.
-
-What has been executed, with exact results (see `docs/VERIFICATION.md` for commands):
+**Not yet verified end to end.** Unit, HTTP and build checks pass locally. The database migration, the CSV write path against MySQL, and browser checks have **not** been run yet.
 
 | Suite | Defined | Passed | Failed | Skipped |
 |---|---|---|---|---|
-| Server (unit + HTTP) | 80 | 74 | 0 | 6 |
-| Client | 6 | 6 | 0 | 0 |
+| Server (unit + HTTP) | 95 | 95 | 0 | 0 |
+| Client | 13 | 13 | 0 | 0 |
+| Client production build | | exit 0 | | |
+| MySQL integration (`npm run test:db`) | | not run locally | | |
 
-The server figures were obtained with zod linked temporarily from a preinstalled copy, because `npm install` could not run. Without that link, the schema test file fails to load because zod is missing (59 pass, 1 file fails to load, 6 skipped). The 6 skipped tests need Express and the other server packages. The MySQL integration suite (`npm run test:db`) has not been run. Re-run everything after `npm install` to confirm.
+CI (`.github/workflows/ci.yml`) runs all of the above on Node 22 and 24, plus the MySQL integration suite against a disposable MySQL 8.4 container. Check your environment with `cd server && npm run check:env`.
 
 Full command sequence and expected output: `docs/VERIFICATION.md`.
 

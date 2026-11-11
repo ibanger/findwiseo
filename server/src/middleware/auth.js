@@ -6,7 +6,7 @@ export const AUTH_COOKIE = 'fw_session';
 
 export function signSession(user) {
   return jwt.sign({ sub: String(user.id), email: user.email }, env.auth.jwtSecret, {
-    expiresIn: env.auth.jwtExpiresIn,
+    expiresIn: env.auth.sessionTtlSeconds,
     algorithm: 'HS256',
   });
 }
@@ -17,7 +17,8 @@ export function sessionCookieOptions() {
     secure: env.auth.cookieSecure,
     sameSite: 'strict',
     path: '/',
-    maxAge: 2 * 60 * 60 * 1000,
+    // Same lifetime as the JWT, so the browser drops the cookie when the token expires.
+    maxAge: env.auth.sessionTtlSeconds * 1000,
   };
 }
 

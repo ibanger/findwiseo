@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isSupportedCurrency, SUPPORTED_CURRENCIES } from './currencies.js';
 
 // Loads server/.env using Node's built-in loader (Node 20.12+). Values already set in the real environment win.
 const serverRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -17,7 +18,31 @@ function required(name, fallback) {
   return value;
 }
 
+// Session lifetime in seconds, from a value such as "30m", "2h" or "7d".
+// Both the JWT expiry and the cookie lifetime are derived from it, so they cannot drift apart.
+const DURATION_UNITS = { s: 1, m: 60, h: 3600, d: 86400 };
+export function parseDurationSeconds(value) {
+  const match = /^(\d{1,6})([smhd])$/.exec(String(value).trim());
+  if (!match) return null;
+  const seconds = Number(match[1]) * DURATION_UNITS[match[2]];
+  return seconds > 0 ? seconds : null;
+}
+
 const isProduction = process.env.NODE_ENV === 'production';
+
+const sessionTtlSeconds = parseDurationSeconds(process.env.JWT_EXPIRES_IN || '2h');
+if (sessionTtlSeconds === null) {
+  throw new Error('JWT_EXPIRES_IN must be a whole number followed by s, m, h or d, for example 2h');
+}
+
+const marketCurrency = (process.env.DEFAULT_CURRENCY || 'INR').toUpperCase();
+if (!isSupportedCurrency(marketCurrency)) {
+  throw new Error(`DEFAULT_CURRENCY must be one of ${SUPPORTED_CURRENCIES.join(', ')}`);
+}
+const marketCountry = (process.env.DEFAULT_COUNTRY || 'IN').toUpperCase();
+if (!/^[A-Z]{2}$/.test(marketCountry)) {
+  throw new Error('DEFAULT_COUNTRY must be a 2-letter country code');
+}
 
 // Development-only fallback. It is never used when NODE_ENV=production.
 const DEV_JWT_SECRET = 'dev-only-not-a-secret-replace-before-use-0000';
@@ -27,6 +52,12 @@ export const env = {
   isProduction,
   port: Number(process.env.PORT || 4000),
   clientOrigin: process.env.CLIENT_ORIGIN || 'http://localhost:5173',
+
+  // Launch market. Listing prices, price filters and new-account defaults use this currency and country.
+  market: {
+    currency: marketCurrency,
+    country: marketCountry,
+  },
 
   db: {
     host: process.env.DB_HOST || '127.0.0.1',
@@ -39,7 +70,7 @@ export const env = {
 
   auth: {
     jwtSecret: required('JWT_SECRET', isProduction ? undefined : DEV_JWT_SECRET),
-    jwtExpiresIn: process.env.JWT_EXPIRES_IN || '2h',
+    sessionTtlSeconds,
     cookieSecure: process.env.COOKIE_SECURE === 'true' || isProduction,
   },
 

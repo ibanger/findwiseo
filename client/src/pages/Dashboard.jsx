@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, formatPrice } from '../lib/api.js';
+import { api, formatPrice, MARKET_CURRENCY } from '../lib/api.js';
 import { useAuth } from '../lib/AuthContext.jsx';
 
 export default function Dashboard() {
@@ -38,7 +38,7 @@ export default function Dashboard() {
           </div>
           <div className="card">
             <h3>Price alerts</h3>
-            <p className="price">{alerts ? alerts.length : '—'} active</p>
+            <p className="price">{alerts ? alerts.filter((a) => a.isActive).length : '—'} active</p>
             <Link to="/price-tracking">Track a product</Link>
           </div>
           <div className="card">
@@ -60,7 +60,8 @@ export default function Dashboard() {
                 {alerts.map((a) => (
                   <tr key={a.id}>
                     <td><Link to={`/product/${a.productSlug}`}>{a.productName}</Link></td>
-                    <td>{formatPrice(a.targetPriceCents)}</td>
+                    {/* Alerts are created in the market currency; a per-alert currency column arrives with Phase 6. */}
+                    <td>{formatPrice(a.targetPriceCents, MARKET_CURRENCY)}</td>
                     <td><button className="btn btn--ghost btn--small" onClick={() => removeAlert(a.id)}>Delete</button></td>
                   </tr>
                 ))}

@@ -16,6 +16,13 @@ export function errorHandler(err, req, res, next) {
   if (err?.type === 'entity.parse.failed') {
     return res.status(400).json({ error: { message: 'Malformed JSON body' } });
   }
+  if (err?.type === 'entity.too.large') {
+    return res.status(413).json({ error: { message: 'Request body is too large' } });
+  }
+  // Other body-parser client errors (unsupported charset or encoding, aborted request) carry a safe 4xx status.
+  if (err?.expose === true && Number.isInteger(err.status) && err.status >= 400 && err.status < 500) {
+    return res.status(err.status).json({ error: { message: 'Invalid request body' } });
+  }
   // Unknown error: log server-side, return generic message.
   console.error(`[${new Date().toISOString()}] ${req.method} ${req.originalUrl}`, err);
   return res.status(500).json({

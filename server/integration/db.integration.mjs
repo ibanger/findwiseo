@@ -203,6 +203,61 @@ test('product search and detail read the imported offers, with the lowest price 
   assert.equal(detail.offers[0].priceCents, 95000, 'after the price change, the lower price is first');
 });
 
+test('listing prices compare one currency only: a cheaper USD offer never becomes the INR price', { skip }, async () => {
+  const base = readFixture('TEST-ONLY-catalogue.csv')[0];
+  await writeCatalogueRows([{
+    ...base,
+    retailerSlug: 'test-only-shop-usd',
+    retailerName: 'TEST ONLY Shop USD',
+    retailerWebsiteUrl: 'https://test-only-shop-usd.invalid/',
+    productUrl: 'https://test-only-shop-usd.invalid/p/a',
+    priceCents: 100, // 1.00 USD: numerically far below the INR offers
+    currency: 'USD',
+  }], { sourceFile: 'currency-probe' });
+
+  const inr = await productService.searchProducts({ q: 'TEST ONLY Product A', sort: 'price_asc', page: 1, pageSize: 10 });
+  const inrItem = inr.items.find((i) => i.slug === 'test-only-phone-a');
+  assert.equal(inr.currency, 'INR', 'the market currency is the default');
+  assert.equal(inrItem.bestPriceCents, 95000, 'the USD offer must not undercut INR prices');
+  assert.equal(inrItem.currency, 'INR');
+  assert.equal(inrItem.offerCount, 2, 'only INR offers are counted in an INR listing');
+
+  const usd = await productService.searchProducts({ q: 'TEST ONLY Product A', currency: 'USD', sort: 'price_asc', page: 1, pageSize: 10 });
+  const usdItem = usd.items.find((i) => i.slug === 'test-only-phone-a');
+  assert.equal(usdItem.bestPriceCents, 100);
+  assert.equal(usdItem.currency, 'USD');
+
+  // A max-price filter is applied in the listing currency too.
+  const cheapInr = await productService.searchProducts({ q: 'TEST ONLY Product A', maxPrice: 1000, sort: 'price_asc', page: 1, pageSize: 10 });
+  assert.equal(cheapInr.items.length, 0, 'a 10.00 INR ceiling must not match because of a 1.00 USD offer');
+});
+
+test('listing prices ignore inactive retailers and out-of-stock offers', { skip }, async () => {
+  await query("UPDATE retailers SET is_active = 0 WHERE slug = 'test-only-shop-one'");
+  try {
+    const found = await productService.searchProducts({ q: 'TEST ONLY Product A', sort: 'price_asc', page: 1, pageSize: 10 });
+    const item = found.items.find((i) => i.slug === 'test-only-phone-a');
+    // Only shop two remains, and its offer is out of stock: there is no "from" price to show.
+    assert.equal(item.bestPriceCents, null);
+    assert.equal(item.offerCount, 1);
+    assert.equal(item.inStockOfferCount, 0);
+  } finally {
+    await query("UPDATE retailers SET is_active = 1 WHERE slug = 'test-only-shop-one'");
+  }
+});
+
+test('search treats % and _ as literal characters', { skip }, async () => {
+  const percent = await productService.searchProducts({ q: '%', sort: 'name', page: 1, pageSize: 10 });
+  assert.equal(percent.total, 0, '"%" must not match every product');
+  const underscore = await productService.searchProducts({ q: '_', sort: 'name', page: 1, pageSize: 10 });
+  assert.equal(underscore.total, 0, '"_" must not match every product');
+});
+
+test('pool sessions run in UTC', { skip }, async () => {
+  const [{ tz }] = await query('SELECT @@session.time_zone AS tz');
+  assert.equal(tz, '+00:00');
+});
+
 test('register, authenticate and reject a wrong password, against MySQL', { skip }, async () => {
   const user = await authService.registerUser({
     email: 'tester@integration-test.invalid',
@@ -226,7 +281,8 @@ test('register, authenticate and reject a wrong password, against MySQL', { skip
 
 test('an outbound click is recorded against the offer and returns the plain retailer URL', { skip }, async () => {
   const [offer] = await query(
-    "SELECT o.id FROM product_offers o JOIN products p ON p.id = o.product_id WHERE p.slug = 'test-only-phone-a' LIMIT 1",
+    `SELECT o.id FROM product_offers o JOIN products p ON p.id = o.product_id JOIN retailers r ON r.id = o.retailer_id
+     WHERE p.slug = 'test-only-phone-a' AND r.slug = 'test-only-shop-one' LIMIT 1`,
   );
   const url = await clickService.recordOfferClick({ offerId: offer.id, userId: null, ip: '203.0.113.7', userAgent: 'test' });
   assert.equal(url, 'https://test-only-shop-one.invalid/p/a');

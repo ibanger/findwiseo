@@ -14,7 +14,9 @@ export default function ProductCard({ product }) {
       </div>
       <h3><Link to={`/product/${product.slug}`}>{product.name}</Link></h3>
       <p className="price">
-        {product.bestPriceCents !== null ? `From ${formatPrice(product.bestPriceCents)}` : 'No offers yet'}
+        {product.bestPriceCents !== null
+          ? `From ${formatPrice(product.bestPriceCents, product.currency)}`
+          : product.offerCount > 0 ? 'Currently out of stock' : 'No offers yet'}
       </p>
       <p className="muted" style={{ fontSize: '0.85rem', margin: 0 }}>
         {product.offerCount} {product.offerCount === 1 ? 'offer' : 'offers'}

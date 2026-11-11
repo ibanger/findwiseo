@@ -15,8 +15,11 @@ export const REQUIRED_COLUMNS = [
 
 export const OPTIONAL_COLUMNS = ['brand', 'category_slug', 'category_name', 'description', 'image_url', 'specs_json'];
 
+import { SUPPORTED_CURRENCIES } from '../config/currencies.js';
+
 // Launch market is India, so INR is first. Other currencies are accepted for the international-ready schema.
-export const ALLOWED_CURRENCIES = ['INR', 'USD', 'EUR', 'GBP'];
+// Kept as a named export for existing callers; the list itself lives in config/currencies.js.
+export const ALLOWED_CURRENCIES = SUPPORTED_CURRENCIES;
 
 const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const PRICE_PATTERN = /^(\d{1,8})(?:\.(\d{1,2}))?$/;

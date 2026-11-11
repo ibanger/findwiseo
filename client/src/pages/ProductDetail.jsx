@@ -39,12 +39,18 @@ export default function ProductDetail() {
   };
 
   const openOffer = async (offerId) => {
+    // Popup blockers only allow window.open during the click itself, not after an await.
+    // So the tab is opened now and pointed at the retailer once the server has recorded the click.
+    const tab = window.open('about:blank', '_blank');
+    if (tab) tab.opener = null; // the retailer page must not be able to control this page
     try {
       const { url } = await api(`/api/offers/${offerId}/out`);
       // Only open web links. Blocks javascript: or other unexpected schemes from the database.
       if (!/^https?:\/\//i.test(url)) throw new Error('This offer link is not valid.');
-      window.open(url, '_blank', 'noopener,noreferrer');
+      if (tab) tab.location.replace(url);
+      else window.location.assign(url); // the browser refused a new tab: continue in this one
     } catch (e) {
+      if (tab) tab.close();
       setNotice(e.message);
     }
   };
@@ -114,7 +120,7 @@ export default function ProductDetail() {
                   <tr key={i}>
                     <td>{new Date(p.recordedAt).toLocaleDateString()}</td>
                     <td>{p.retailer}</td>
-                    <td>{formatPrice(p.priceCents)}</td>
+                    <td>{formatPrice(p.priceCents, p.currency)}</td>
                   </tr>
                 ))}
               </tbody>

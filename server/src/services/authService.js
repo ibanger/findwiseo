@@ -1,5 +1,6 @@
 import bcrypt from 'bcryptjs';
 import { query, withTransaction } from '../db/pool.js';
+import { env } from '../config/env.js';
 import { conflict, unauthorized } from '../utils/httpError.js';
 
 const BCRYPT_ROUNDS = 12;
@@ -23,7 +24,7 @@ export async function registerUser({ email, password, displayName }) {
         'INSERT INTO users (email, password_hash, display_name) VALUES (?, ?, ?)',
         [email, passwordHash, displayName],
       );
-      await tx.query('INSERT INTO user_preferences (user_id, currency, country) VALUES (?, ?, ?)', [result.insertId, 'INR', 'IN']);
+      await tx.query('INSERT INTO user_preferences (user_id, currency, country) VALUES (?, ?, ?)', [result.insertId, env.market.currency, env.market.country]);
       return result.insertId;
     });
   } catch (error) {

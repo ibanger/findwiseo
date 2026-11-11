@@ -53,7 +53,9 @@ docs/                       this folder
 6. Route handler: `validate()` runs zod, then the controller, then the service
 7. Error handler: known errors map to their status; unknown errors become a generic 500 with no stack trace
 
-Auth routes also have a stricter limit (20 attempts per 15 minutes).
+Auth routes also have a stricter limit (20 attempts per 15 minutes). The AI assistant is open to everyone and is limited per IP to 6 questions per minute and 50 per day. The contact form is limited to 5 messages per hour per IP. Request bodies over 50 KB get 413.
+
+Rate-limit counters are held in memory, so they apply per server process. A multi-process deployment needs a shared store.
 
 ## API summary
 
@@ -87,6 +89,10 @@ Auth routes also have a stricter limit (20 attempts per 15 minutes).
 
 - Only data from authorised sources is stored. The CSV importer is the only way to load catalogue data.
 - Money is integer minor units. Prices shown to users come from `product_offers`, never from client input.
+- Listing prices compare offers in **one currency only**: the market currency (`DEFAULT_CURRENCY`, INR) unless the request asks for another supported currency. A USD offer is never ranked against INR offers. Only active retailers count, and the "from" price uses in-stock offers.
+- Every price sent to the browser carries its currency, and the browser formats it in that currency.
+- Supported currencies are defined once, in `server/src/config/currencies.js`.
+- Database sessions run in UTC (`SET time_zone = '+00:00'` on every new pooled connection).
 - Empty results are shown as empty states. Nothing is generated to fill a page.
 - Price history is recorded only from prices that were actually imported.
 
@@ -94,7 +100,9 @@ Auth routes also have a stricter limit (20 attempts per 15 minutes).
 
 - Passwords: bcrypt, 12 rounds. Must be 8 to 72 bytes (bcrypt ignores anything after byte 72, so longer values are rejected rather than truncated).
 - Unknown emails: login runs a bcrypt comparison against a hash generated at startup with the same cost, so timing does not reveal whether an email exists.
-- Sessions: JWT (HS256, 2 hours) in an httpOnly, SameSite=Strict cookie. `Secure` in production.
+- Sessions: JWT (HS256, 2 hours by default) in an httpOnly, SameSite=Strict cookie. `Secure` in production. `JWT_EXPIRES_IN` (for example `2h`) sets both the token and the cookie lifetime; an unparseable value stops startup.
+- Click records store an HMAC of the visitor IP (key derived from `JWT_SECRET`), never the IP itself or a plain hash that could be reversed.
+- `npm run check:env` (in `server/`) reports configuration and database readiness without printing secret values or writing to the database.
 - Production refuses to start, with every problem listed, unless all of these hold: `JWT_SECRET` is at least 32 characters and not the development default; `DB_PASSWORD` is set; `CLIENT_ORIGIN` is an https URL; cookies are Secure.
 - CSRF: double-submit cookie. The token is compared in constant time, and a valid existing token is reused rather than replaced.
 - SQL: every query uses placeholders. Values are never concatenated.

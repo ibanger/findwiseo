@@ -1,4 +1,11 @@
 import { z } from 'zod';
+import { SUPPORTED_CURRENCIES } from '../config/currencies.js';
+
+const currencyCode = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .refine((c) => SUPPORTED_CURRENCIES.includes(c), { message: `Currency must be one of ${SUPPORTED_CURRENCIES.join(', ')}` });
 
 const email = z.string().trim().toLowerCase().email().max(255);
 // bcrypt only reads the first 72 bytes. Longer passwords would be silently truncated, so they are rejected.
@@ -25,6 +32,8 @@ export const productSearchSchema = z.object({
   brand: z.string().trim().max(160).optional(),
   minPrice: z.coerce.number().int().nonnegative().optional(),
   maxPrice: z.coerce.number().int().nonnegative().optional(),
+  // Listing prices and price filters use one currency. Defaults to the launch market currency (see productService).
+  currency: currencyCode.optional(),
   sort: z.enum(['relevance', 'price_asc', 'price_desc', 'name']).default('relevance'),
   page: z.coerce.number().int().min(1).max(1000).default(1),
   pageSize: z.coerce.number().int().min(1).max(50).default(20),
@@ -34,6 +43,9 @@ export const compareSchema = z.object({
   ids: z
     .string()
     .min(1)
+    // Four ids of up to 19 digits plus commas fit well within 100 characters. The cap stops an oversized
+    // string from being split into a huge array before the max(4) check runs.
+    .max(100, 'Too many product ids')
     .transform((value) => value.split(',').map((v) => Number(v.trim())))
     .pipe(z.array(z.number().int().positive()).min(2, 'Select at least 2 products').max(4, 'Compare up to 4 products')),
 });
@@ -60,15 +72,11 @@ export const alertCreateSchema = z.object({
 });
 
 // Launch currency is INR. Other currencies are accepted for the international-ready schema.
-export const SUPPORTED_CURRENCIES = ['INR', 'USD', 'EUR', 'GBP'];
+// Re-exported for existing callers; the list itself lives in config/currencies.js.
+export { SUPPORTED_CURRENCIES };
 
 export const preferencesSchema = z.object({
-  currency: z
-    .string()
-    .trim()
-    .toUpperCase()
-    .refine((c) => SUPPORTED_CURRENCIES.includes(c), { message: `Currency must be one of ${SUPPORTED_CURRENCIES.join(', ')}` })
-    .optional(),
+  currency: currencyCode.optional(),
   country: z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/, 'Country must be a 2-letter code').optional(),
   emailNotifications: z.boolean().optional(),
 });

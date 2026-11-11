@@ -49,9 +49,32 @@ export async function api(path, { method = 'GET', body, query } = {}) {
   return data;
 }
 
-// Prices are stored as integer minor units (paise for INR). Launch currency is INR.
-export const formatPrice = (cents, currency = 'INR') => {
+// Launch market currency. The server uses the same default (DEFAULT_CURRENCY=INR) for listing prices.
+export const MARKET_CURRENCY = 'INR';
+
+// Each currency is shown with the conventions of its home market (for example 1,23,456.00 for INR).
+const CURRENCY_LOCALES = { INR: 'en-IN', USD: 'en-US', GBP: 'en-GB', EUR: 'en-IE' };
+
+// Prices are stored as integer minor units (paise for INR). Always pass the currency the price was stored in.
+export const formatPrice = (cents, currency = MARKET_CURRENCY) => {
   if (cents === null || cents === undefined) return 'Price unavailable';
-  const locale = currency === 'INR' ? 'en-IN' : 'en-US';
+  const locale = CURRENCY_LOCALES[currency] || 'en-IN';
   return new Intl.NumberFormat(locale, { style: 'currency', currency }).format(cents / 100);
+};
+
+// Converts a price typed by the user (for example "1299.50") to integer minor units, or null if it is not valid.
+// String arithmetic only, so 0.1 + 0.2 style rounding never changes the amount.
+export const toMinorUnits = (input) => {
+  const match = /^\s*(\d{1,8})(?:\.(\d{1,2}))?\s*$/.exec(String(input ?? ''));
+  if (!match) return null;
+  const minor = Number(match[1]) * 100 + Number((match[2] ?? '').padEnd(2, '0'));
+  return minor > 0 ? minor : null;
+};
+
+// Short label such as "INR" or "₹" for form fields.
+export const currencySymbol = (currency = MARKET_CURRENCY) => {
+  const part = new Intl.NumberFormat(CURRENCY_LOCALES[currency] || 'en-IN', { style: 'currency', currency })
+    .formatToParts(0)
+    .find((p) => p.type === 'currency');
+  return part ? part.value : currency;
 };

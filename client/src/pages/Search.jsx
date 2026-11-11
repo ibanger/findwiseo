@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { api } from '../lib/api.js';
+import { api, toMinorUnits, MARKET_CURRENCY } from '../lib/api.js';
 import ProductCard from '../components/ProductCard.jsx';
 
 const SORTS = [
@@ -32,8 +32,10 @@ export default function Search() {
       query: {
         q,
         sort,
-        minPrice: minPrice ? Math.round(Number(minPrice) * 100) : undefined,
-        maxPrice: maxPrice ? Math.round(Number(maxPrice) * 100) : undefined,
+        // Filters are in the market currency, which is also the currency of the listing prices.
+        currency: MARKET_CURRENCY,
+        minPrice: toMinorUnits(minPrice) ?? undefined,
+        maxPrice: toMinorUnits(maxPrice) ?? undefined,
         page,
         pageSize: 20,
       },
@@ -70,11 +72,11 @@ export default function Search() {
             <input id="q" className="input" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="e.g. headphones" />
           </div>
           <div className="field">
-            <label htmlFor="min">Min price</label>
+            <label htmlFor="min">Min price ({MARKET_CURRENCY})</label>
             <input id="min" className="input" type="number" min="0" value={minPrice} onChange={(e) => update({ minPrice: e.target.value })} />
           </div>
           <div className="field">
-            <label htmlFor="max">Max price</label>
+            <label htmlFor="max">Max price ({MARKET_CURRENCY})</label>
             <input id="max" className="input" type="number" min="0" value={maxPrice} onChange={(e) => update({ maxPrice: e.target.value })} />
           </div>
           <div className="field">

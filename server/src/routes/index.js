@@ -3,7 +3,7 @@ import * as auth from '../controllers/authController.js';
 import * as products from '../controllers/productController.js';
 import * as user from '../controllers/userController.js';
 import { requireAuth } from '../middleware/auth.js';
-import { authLimiter } from '../middleware/rateLimit.js';
+import { authLimiter, assistantBurstLimiter, assistantDailyLimiter, contactLimiter } from '../middleware/rateLimit.js';
 import { validate } from '../middleware/validate.js';
 import { issueCsrfToken } from '../middleware/csrf.js';
 import { checkDatabase } from '../db/pool.js';
@@ -56,7 +56,7 @@ router.put('/preferences', requireAuth, validate(s.preferencesSchema), wrap(user
 
 // Assistant (not connected yet) and contact form
 router.get('/assistant/status', wrap(user.assistantStatus));
-router.post('/assistant/query', validate(s.assistantQuerySchema), wrap(user.assistantQuery));
-router.post('/contact', validate(s.contactSchema), wrap(user.contact));
+router.post('/assistant/query', assistantBurstLimiter, assistantDailyLimiter, validate(s.assistantQuerySchema), wrap(user.assistantQuery));
+router.post('/contact', contactLimiter, validate(s.contactSchema), wrap(user.contact));
 
 export default router;

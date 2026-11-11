@@ -1,5 +1,20 @@
 # Verification
 
+## Current status (Phase 1, local machine, 2026-11-11)
+
+Run on macOS (arm64), Node 26.13, npm 11.20, with dependencies installed from the committed lockfiles.
+
+| Check | Command | Result |
+|---|---|---|
+| Server unit and HTTP tests | `cd server && npm test` | 95 tests: 95 pass, 0 fail, 0 skipped |
+| Client tests | `cd client && npm test` | 13 tests: 13 pass, 0 fail, 0 skipped |
+| Client production build | `cd client && npm run build` | exit 0, 61 modules, JS 215 KB (66 KB gzip) |
+| Environment check | `cd server && npm run check:env` | runs; reports the database login as failing because `server/.env` does not exist yet |
+| MySQL integration suite | `npm run test:db` | **not run locally**: the `findwiseo_test` database is not created yet (waiting for the MySQL root password). The CI workflow runs it against a disposable MySQL 8.4 container. |
+| Migration `001_init.sql` | `npm run migrate` | **not run** on any local database. Requires approval of the SQL first. |
+
+The sections below record the earlier sandbox round and are kept for history.
+
 This file separates what has been **executed** from what has **not**. A result is only listed as passing if a command was run and its output was checked. Commands and expected results are given so you can reproduce each one.
 
 ## Status at a glance
