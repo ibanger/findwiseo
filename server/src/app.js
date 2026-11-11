@@ -10,6 +10,8 @@ import { apiLimiter } from './middleware/rateLimit.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 // Load the Cuelinks adapter so it is registered (it stays inactive until configured).
 import './services/retailerIntegrations/cuelinks.js';
+// Register the Gemini assistant provider (it stays inactive until GEMINI_API_KEY is set).
+import './services/assistant/geminiProvider.js';
 
 export function createApp() {
   const app = express();

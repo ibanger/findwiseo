@@ -83,8 +83,8 @@ Rate-limit counters are held in memory, so they apply per server process. A mult
 | GET / POST | `/api/alerts` | yes | List or create price alert |
 | DELETE | `/api/alerts/:id` | yes | Delete alert by alert id |
 | GET / PUT | `/api/preferences` | yes | Currency, country, email opt-in |
-| GET | `/api/assistant/status` | no | Whether an AI provider is connected |
-| POST | `/api/assistant/query` | no | 501 until a provider is connected |
+| GET | `/api/assistant/status` | no | Whether the assistant is connected, and which provider and model |
+| POST | `/api/assistant/query` | no | Grounded answer from Gemini with verified product cards (501 without `GEMINI_API_KEY`; daily cap; price check) |
 | POST | `/api/contact` | no | Queue a contact message |
 | POST / GET | `/api/webhooks/cuelinks/transactions` | shared secret | Cuelinks transaction postback (404 until `CUELINKS_WEBHOOK_SECRET` is set; CSRF-exempt) |
 

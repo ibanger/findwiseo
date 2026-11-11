@@ -59,6 +59,19 @@ if (process.env.CUELINKS_WEBHOOK_SECRET && process.env.CUELINKS_WEBHOOK_SECRET.l
   throw new Error('CUELINKS_WEBHOOK_SECRET must be at least 24 characters');
 }
 
+// Stable, free-tier model per https://aistudio.google.com/docs/models and /docs/pricing (read 2026-11-11).
+// Override with GEMINI_MODEL when Google retires or replaces it.
+const geminiModel = (process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim();
+if (!/^[a-z0-9][a-z0-9.-]{2,80}$/.test(geminiModel)) throw new Error('GEMINI_MODEL must be a Gemini model code such as gemini-3.5-flash-lite');
+const intSetting = (name, fallback, min, max) => {
+  const value = Number(process.env[name] || fallback);
+  if (!Number.isInteger(value) || value < min || value > max) throw new Error(`${name} must be a whole number from ${min} to ${max}`);
+  return value;
+};
+const geminiTimeoutMs = intSetting('GEMINI_TIMEOUT_MS', 20000, 1000, 120000);
+const geminiMaxOutputTokens = intSetting('GEMINI_MAX_OUTPUT_TOKENS', 1024, 64, 8192);
+const assistantDailyLimit = intSetting('ASSISTANT_DAILY_LIMIT', 200, 0, 1000000);
+
 const marketCountry = (process.env.DEFAULT_COUNTRY || 'IN').toUpperCase();
 if (!/^[A-Z]{2}$/.test(marketCountry)) {
   throw new Error('DEFAULT_COUNTRY must be a 2-letter country code');
@@ -108,8 +121,15 @@ export const env = {
     timeoutMs: cuelinksTimeoutMs,
   },
 
+  // Google Gemini (docs/AI_ASSISTANT.md). GEMINI_API_KEY is the documented variable name; AI_API_KEY is still read
+  // for configurations written before Phase 5. The key is only ever sent to Google, never to the browser.
   ai: {
-    apiKey: process.env.AI_API_KEY || '',
+    apiKey: process.env.GEMINI_API_KEY || process.env.AI_API_KEY || '',
+    model: geminiModel,
+    timeoutMs: geminiTimeoutMs,
+    maxOutputTokens: geminiMaxOutputTokens,
+    // Requests to Gemini per UTC day, across all visitors. Protects the free quota; 0 switches the assistant off.
+    dailyRequestLimit: assistantDailyLimit,
   },
 };
 

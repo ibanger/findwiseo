@@ -1,6 +1,6 @@
 import { getWishlist, addToWishlist, removeFromWishlist, listAlerts, createAlert, deleteAlert, getPreferences, updatePreferences, listActiveCoupons } from '../services/userDataService.js';
 import { recordOfferClick } from '../services/clickService.js';
-import { answerShoppingQuestion, isAssistantConfigured } from '../services/assistantService.js';
+import { answerShoppingQuestion, assistantStatus as readAssistantStatus } from '../services/assistantService.js';
 import { queueContactMessage } from '../services/notificationService.js';
 
 export async function wishlist(req, res) {
@@ -54,7 +54,7 @@ export async function outboundClick(req, res) {
 }
 
 export async function assistantStatus(req, res) {
-  res.json({ configured: isAssistantConfigured() });
+  res.json(readAssistantStatus());
 }
 
 export async function assistantQuery(req, res) {

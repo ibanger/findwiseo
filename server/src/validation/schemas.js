@@ -92,7 +92,14 @@ export const contactSchema = z.object({
 
 export const assistantQuerySchema = z.object({
   question: z.string().trim().min(3).max(1000),
-  budget: z.number().int().positive().optional(),
+  budget: z.number().int().positive().max(1_000_000_000).optional(),
+  // Earlier turns of this conversation, oldest first. Kept short so a request stays small.
+  history: z
+    .array(z.object({ role: z.enum(['user', 'assistant']), text: z.string().trim().min(1).max(2000) }).strict())
+    .max(8)
+    .default([]),
+  // Products shown in the previous answer, so follow-up questions can refer to them.
+  contextProductIds: z.array(z.number().int().positive()).max(4).default([]),
 });
 
 export const offerIdParam = z.object({

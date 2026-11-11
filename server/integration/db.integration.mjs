@@ -35,6 +35,8 @@ const { env: appEnv } = await import('../src/config/env.js');
 const { registerAdapter } = await import('../src/services/retailerIntegrations/index.js');
 const cuelinksSync = await import('../src/services/affiliate/cuelinksSync.js');
 const userData = await import('../src/services/userDataService.js');
+const assistant = await import('../src/services/assistantService.js');
+const assistantUsage = await import('../src/services/assistant/usage.js');
 
 const readFixture = (name) => {
   const { rows, errors } = validateCatalogueRecords(csvToRecords(fs.readFileSync(path.join(fixtures, name), 'utf8')));
@@ -65,6 +67,7 @@ async function cleanupTestRows() {
   await query("DELETE FROM affiliate_transactions WHERE campaign_name LIKE 'TEST ONLY%'");
   await query("DELETE FROM affiliate_campaigns WHERE name LIKE 'TEST ONLY%'");
   await query("DELETE FROM integration_state WHERE name LIKE 'cuelinks.%'");
+  await query('DELETE FROM assistant_usage');
 }
 
 before(async () => {
@@ -636,4 +639,96 @@ test('the affiliate report summarises clicks and transactions from the database'
   assert.ok(report.clicks.affiliated >= 1);
   const pending = report.transactions.find((t) => t.status === 'pending' && t.currency === 'INR');
   assert.ok(pending && pending.matchedToClick >= 1);
+});
+
+// ---- Phase 5: AI assistant grounding, answer checks and daily cap ----
+// A recording provider stands in for Gemini, so the test can see exactly what the model would receive.
+
+function recordingProvider(reply) {
+  const seen = [];
+  return {
+    seen,
+    provider: {
+      name: 'test-provider',
+      isConfigured: () => true,
+      answer: async (input) => {
+        seen.push(input);
+        return typeof reply === 'function' ? reply(input) : reply;
+      },
+    },
+  };
+}
+
+test('the assistant retrieves catalogue products for a natural-language question and grounds the answer in them', { skip }, async () => {
+  const { seen, provider } = recordingProvider(({ context }) => {
+    const kettle = context.products.find((p) => p.slug === 'test-only-ft-kettle');
+    return { text: `TEST ONLY Steel Kettle is ₹${kettle.offers[0].price} at ${kettle.offers[0].retailer}.`, productIds: [kettle.id, 999999] };
+  });
+  assistant.registerAssistantProvider(provider);
+  const result = await assistant.answerShoppingQuestion({ question: 'is there a steel kettle for my kitchen?', history: [], contextProductIds: [] });
+
+  const context = seen[0].context;
+  assert.ok(context.products.some((p) => p.slug === 'test-only-ft-kettle'), 'natural-language full-text retrieval');
+  const kettle = context.products.find((p) => p.slug === 'test-only-ft-kettle');
+  assert.ok(kettle.offers.length >= 1 && kettle.offers.every((o) => typeof o.price === 'string'));
+  assert.ok(kettle.priceHistory90Days, 'recorded price history is included');
+  assert.equal(result.verified, true);
+  assert.match(result.text, /TEST ONLY Steel Kettle is ₹/);
+  assert.deepEqual(result.products.map((p) => p.slug), ['test-only-ft-kettle'], 'ids not in the context are dropped');
+  assert.equal(result.products[0].bestOffer.currency, 'INR', 'cards carry database prices');
+});
+
+test('an answer with a price that is not in the catalogue is withheld', { skip }, async () => {
+  const { provider } = recordingProvider(({ context }) => ({ text: 'Big sale: only ₹1 today!', productIds: [context.products[0].id] }));
+  assistant.registerAssistantProvider(provider);
+  const result = await assistant.answerShoppingQuestion({ question: 'steel kettle deal', history: [], contextProductIds: [] });
+  assert.equal(result.verified, false);
+  assert.doesNotMatch(result.text, /₹1 today/);
+  assert.ok(result.products.length >= 1, 'verified product cards are still shown');
+});
+
+test('follow-up questions keep the previous products and pass the conversation history', { skip }, async () => {
+  const [mug] = await query("SELECT id FROM products WHERE slug = 'test-only-ft-mug'");
+  const { seen, provider } = recordingProvider({ text: 'Here is the comparison.', productIds: [] });
+  assistant.registerAssistantProvider(provider);
+  const history = [{ role: 'user', text: 'mugs?' }, { role: 'assistant', text: 'One mug matches.' }];
+  await assistant.answerShoppingQuestion({ question: 'compare it with a kettle', history, contextProductIds: [Number(mug.id)] });
+  assert.equal(seen[0].context.products[0].slug, 'test-only-ft-mug', 'previous products come first');
+  assert.deepEqual(seen[0].history, history);
+});
+
+test('with no matching products the assistant says so without calling the provider or using quota', { skip }, async () => {
+  const before = await assistantUsage.assistantUsageToday();
+  const { seen, provider } = recordingProvider({ text: 'x', productIds: [] });
+  assistant.registerAssistantProvider(provider);
+  const result = await assistant.answerShoppingQuestion({ question: 'zzqxv unobtainium widget', history: [], contextProductIds: [] });
+  assert.equal(seen.length, 0);
+  assert.equal(result.grounded, false);
+  assert.match(result.text, /No products/);
+  assert.deepEqual(await assistantUsage.assistantUsageToday(), before);
+});
+
+test('the daily request cap is enforced across calls and provider failures are counted', { skip }, async () => {
+  await query('DELETE FROM assistant_usage');
+  assert.equal(await assistantUsage.reserveAssistantRequest(2), true);
+  assert.equal(await assistantUsage.reserveAssistantRequest(2), true);
+  assert.equal(await assistantUsage.reserveAssistantRequest(2), false, 'the third request in a day is refused at limit 2');
+
+  await query('UPDATE assistant_usage SET requests = ? WHERE usage_date = CURDATE()', [appEnv.ai.dailyRequestLimit]);
+  const { provider } = recordingProvider({ text: 'x', productIds: [] });
+  assistant.registerAssistantProvider(provider);
+  await assert.rejects(assistant.answerShoppingQuestion({ question: 'steel kettle', history: [], contextProductIds: [] }), (e) => e.status === 503 && /daily limit/.test(e.message));
+
+  await query('DELETE FROM assistant_usage');
+  assistant.registerAssistantProvider({ name: 'failing', isConfigured: () => true, answer: async () => { throw Object.assign(new Error('rate limited'), { status: 429 }); } });
+  const originalError = console.error;
+  console.error = () => {};
+  try {
+    await assert.rejects(assistant.answerShoppingQuestion({ question: 'steel kettle', history: [], contextProductIds: [] }), (e) => e.status === 503 && /busy/.test(e.message));
+  } finally {
+    console.error = originalError;
+  }
+  const usage = await assistantUsage.assistantUsageToday();
+  assert.equal(usage.requests, 1);
+  assert.equal(usage.failures, 1);
 });
