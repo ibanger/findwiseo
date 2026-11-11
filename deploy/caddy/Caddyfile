@@ -1,0 +1,33 @@
+# Caddy reverse proxy for findwiseo. Caddy obtains and renews HTTPS certificates automatically (Let's Encrypt, free).
+# Replace findwiseo.example with your domain, point its DNS A/AAAA records at this server, and open ports 80 and 443.
+# Node serves the site and the API on 127.0.0.1:4000 (CLIENT_DIST_DIR set), so the browser sees one origin.
+
+findwiseo.example {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+		-Server
+	}
+
+	reverse_proxy 127.0.0.1:4000 {
+		# Node reads the client IP from X-Forwarded-For (TRUST_PROXY=1: one proxy in front).
+		header_up X-Forwarded-Proto {scheme}
+	}
+
+	log {
+		output file /var/log/caddy/findwiseo-access.log {
+			roll_size 50MiB
+			roll_keep 10
+		}
+		format json
+	}
+}
+
+# Redirect www to the bare domain.
+www.findwiseo.example {
+	redir https://findwiseo.example{uri} permanent
+}

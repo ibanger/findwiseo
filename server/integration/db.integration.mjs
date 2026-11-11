@@ -885,3 +885,42 @@ test('market selection shows only retailers selling to that country, priced in i
   const usDetail = await productService.getProductBySlug('test-only-phone-a', { country: 'US' });
   assert.deepEqual(usDetail.offers.map((o) => o.retailer.slug), ['test-only-us-shop']);
 });
+
+// ---- Phase 7: server-rendered product metadata, sitemap and readiness ----
+
+test('product pages get server-rendered title, canonical URL and JSON-LD from database rows only', { skip }, async () => {
+  const site = await import('../src/web/site.js');
+  const { status, head } = await site.headForPath('/product/test-only-phone-b');
+  assert.equal(status, 200);
+  assert.match(head, /<title>TEST ONLY Product B \| findwiseo<\/title>/);
+  assert.match(head, /rel="canonical" href="[^"]*\/product\/test-only-phone-b"/);
+  const ld = JSON.parse(/<script type="application\/ld\+json">(.*?)<\/script>/.exec(head)[1]);
+  assert.equal(ld['@type'], 'Product');
+  const detail = await productService.getProductBySlug('test-only-phone-b');
+  if (detail.offers.some((o) => o.inStock && o.currency === 'INR')) {
+    assert.equal(ld.offers.lowPrice, (Math.min(...detail.offers.filter((o) => o.inStock && o.currency === 'INR').map((o) => o.priceCents)) / 100).toFixed(2));
+  } else {
+    assert.equal(ld.offers, undefined, 'no current offer, no offers block');
+  }
+  const missing = await site.headForPath('/product/test-only-does-not-exist');
+  assert.equal(missing.status, 404);
+  assert.match(missing.head, /noindex/);
+});
+
+test('the sitemap lists public pages, categories and products with a current price', { skip }, async () => {
+  const site = await import('../src/web/site.js');
+  const xml = await site.buildSitemap();
+  assert.match(xml, /^<\?xml/);
+  assert.match(xml, /<loc>[^<]*\/discover<\/loc>/);
+  assert.match(xml, /<loc>[^<]*\/product\/test-only-phone-a<\/loc><lastmod>\d{4}-\d{2}-\d{2}<\/lastmod>/);
+  assert.ok(!xml.includes('/product/test-only-phone-b<'), 'a product with only stale prices is left out');
+  assert.match(xml, /<loc>[^<]*\/discover\/test-only-electronics<\/loc>/);
+});
+
+test('readiness reports applied migrations and nothing pending', { skip }, async () => {
+  const { readiness } = await import('../src/services/health.js');
+  const status = await readiness();
+  assert.equal(status.ready, true);
+  assert.deepEqual(status.migrations.pending, []);
+  assert.equal(status.migrations.applied, (await listMigrationFiles()).length);
+});

@@ -112,7 +112,7 @@ export async function searchProducts(filters) {
     name: 'p.name ASC',
     price_asc: 'best.best_price_cents IS NULL, best.best_price_cents ASC, p.name ASC',
     price_desc: 'best.best_price_cents IS NULL, best.best_price_cents DESC, p.name ASC',
-  }[filters.sort];
+  }[filters.sort] || 'p.name ASC'; // sort is validated; the fallback is defence in depth
   const orderParams = filters.sort === 'relevance' && ftQuery ? [ftQuery] : [];
 
   const limit = filters.pageSize;

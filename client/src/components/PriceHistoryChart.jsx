@@ -4,9 +4,10 @@ import { buildSeries } from '../lib/priceSeries.js';
 // Line chart of recorded prices, one line per retailer. Pure SVG, no chart library.
 // Draws only recorded points: no smoothing, no interpolation between imports, no projection.
 // Points in a currency other than `currency` are left out, so different currencies never share an axis.
-const WIDTH = 640;
+const WIDTH = 480;
 const HEIGHT = 220;
-const PAD = { top: 16, right: 16, bottom: 28, left: 72 };
+const PAD = { top: 18, right: 14, bottom: 30, left: 96 };
+const LABEL = 14; // font size in drawing units; still about 9.5 px on a 320 px wide phone
 const STROKES = ['#111111', '#6b6b6b', '#a3a3a3', '#3d3d3d', '#8a8a8a'];
 const DASHES = ['', '6 4', '2 3', '10 3 2 3', '1 5'];
 
@@ -35,10 +36,10 @@ export default function PriceHistoryChart({ points, currency }) {
       <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} width="100%" role="img" aria-label={`Recorded prices over time. ${summary}`} style={{ maxWidth: WIDTH, display: 'block' }}>
         <line x1={PAD.left} x2={WIDTH - PAD.right} y1={y(lo)} y2={y(lo)} stroke="#e5e5e5" />
         <line x1={PAD.left} x2={WIDTH - PAD.right} y1={y(hi)} y2={y(hi)} stroke="#e5e5e5" />
-        <text x={PAD.left - 8} y={y(hi) + 4} textAnchor="end" fontSize="11" fill="#555">{formatPrice(pMax, currency)}</text>
-        <text x={PAD.left - 8} y={y(lo) + 4} textAnchor="end" fontSize="11" fill="#555">{formatPrice(pMin, currency)}</text>
-        <text x={PAD.left} y={HEIGHT - 8} fontSize="11" fill="#555">{fmtDate(tMin)}</text>
-        <text x={WIDTH - PAD.right} y={HEIGHT - 8} textAnchor="end" fontSize="11" fill="#555">{fmtDate(tMax)}</text>
+        <text x={PAD.left - 8} y={y(hi) + 4} textAnchor="end" fontSize={LABEL} fill="#555">{formatPrice(pMax, currency)}</text>
+        <text x={PAD.left - 8} y={y(lo) + 4} textAnchor="end" fontSize={LABEL} fill="#555">{formatPrice(pMin, currency)}</text>
+        <text x={PAD.left} y={HEIGHT - 8} fontSize={LABEL} fill="#555">{fmtDate(tMin)}</text>
+        <text x={WIDTH - PAD.right} y={HEIGHT - 8} textAnchor="end" fontSize={LABEL} fill="#555">{fmtDate(tMax)}</text>
         {series.map((s, i) => (
           <g key={s.retailer}>
             {s.points.length > 1 ? (

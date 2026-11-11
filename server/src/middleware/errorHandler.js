@@ -1,5 +1,6 @@
 import { HttpError } from '../utils/httpError.js';
 import { env } from '../config/env.js';
+import { log } from './requestLog.js';
 
 // Centralised error handling. Never leaks stack traces or SQL text to clients.
 export function notFoundHandler(req, res) {
@@ -24,7 +25,13 @@ export function errorHandler(err, req, res, next) {
     return res.status(err.status).json({ error: { message: 'Invalid request body' } });
   }
   // Unknown error: log server-side, return generic message.
-  console.error(`[${new Date().toISOString()}] ${req.method} ${req.originalUrl}`, err);
+  log('error', 'unhandled error', {
+    reqId: req.id,
+    method: req.method,
+    path: String(req.originalUrl || '').split('?')[0],
+    error: err?.message,
+    stack: env.isProduction ? undefined : err?.stack,
+  });
   return res.status(500).json({
     error: { message: env.isProduction ? 'Internal server error' : err.message },
   });

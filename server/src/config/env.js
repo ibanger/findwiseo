@@ -77,6 +77,11 @@ const appUrl = (process.env.APP_URL || 'http://localhost:5173').replace(/\/+$/, 
 const mailTransport = (process.env.MAIL_TRANSPORT || (isProduction ? 'smtp' : 'log')).toLowerCase();
 if (!['disabled', 'log', 'smtp'].includes(mailTransport)) throw new Error('MAIL_TRANSPORT must be disabled, log or smtp');
 
+const trustProxy = process.env.TRUST_PROXY === undefined ? 1 : process.env.TRUST_PROXY === 'false' ? false : Number(process.env.TRUST_PROXY);
+if (trustProxy !== false && (!Number.isInteger(trustProxy) || trustProxy < 0 || trustProxy > 5)) {
+  throw new Error('TRUST_PROXY must be false or the number of proxies in front of Node (0-5)');
+}
+
 const marketCountry = (process.env.DEFAULT_COUNTRY || 'IN').toUpperCase();
 if (!/^[A-Z]{2}$/.test(marketCountry)) {
   throw new Error('DEFAULT_COUNTRY must be a 2-letter country code');
@@ -98,6 +103,17 @@ export const env = {
   },
 
   appUrl,
+
+  web: {
+    // Number of reverse proxies in front of Node (Express "trust proxy"): 1 for Caddy or nginx alone, 2 behind a CDN
+    // plus a proxy. Rate limits and click records use the client IP that this setting reveals.
+    trustProxy: trustProxy,
+    // When set, Node also serves the built website from this folder (client/dist), with server-rendered product
+    // metadata, sitemap.xml and robots.txt. Leave empty when another server serves the static files.
+    clientDistDir: process.env.CLIENT_DIST_DIR || '',
+    // One JSON log line per request. On by default in production.
+    logRequests: process.env.LOG_REQUESTS ? process.env.LOG_REQUESTS === 'true' : isProduction,
+  },
 
   // Outgoing email. "smtp" works with any provider's SMTP service; "log" (development only) prints messages to the
   // console instead of sending them; "disabled" keeps them queued.

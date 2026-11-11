@@ -14,9 +14,8 @@ const CATALOGUE_COLUMNS = [...REQUIRED_COLUMNS, ...OPTIONAL_COLUMNS];
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const MB = 1024 * 1024;
 
-const columnName = z.string().refine((c) => CATALOGUE_COLUMNS.includes(c), {
-  message: `Must be one of: ${CATALOGUE_COLUMNS.join(', ')}`,
-});
+// Column names are checked in superRefine below, so the error lists the valid names whatever the zod version.
+const columnName = z.string();
 
 const feedSchema = z
   .object({
@@ -41,15 +40,22 @@ const feedSchema = z
   })
   .strict()
   .superRefine((feed, ctx) => {
+    for (const group of ['columns', 'constants']) {
+      for (const column of Object.keys(feed[group])) {
+        if (!CATALOGUE_COLUMNS.includes(column)) {
+          ctx.addIssue({ code: 'custom', path: [group, column], message: `Unknown catalogue column "${column}". Must be one of: ${CATALOGUE_COLUMNS.join(', ')}` });
+        }
+      }
+    }
     for (const column of REQUIRED_COLUMNS) {
       const provided = feed.columns[column] || feed.constants[column] !== undefined || (column === 'product_slug' && feed.productSlug);
       if (!provided) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['columns', column], message: `Required column "${column}" is not mapped` });
+        ctx.addIssue({ code: 'custom', path: ['columns', column], message: `Required column "${column}" is not mapped` });
       }
     }
     for (const column of Object.keys(feed.columns)) {
       if (feed.constants[column] !== undefined) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['constants', column], message: `"${column}" is both mapped and constant` });
+        ctx.addIssue({ code: 'custom', path: ['constants', column], message: `"${column}" is both mapped and constant` });
       }
     }
   });

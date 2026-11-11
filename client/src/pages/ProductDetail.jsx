@@ -104,7 +104,7 @@ export default function ProductDetail() {
         <nav className="muted" style={{ fontSize: '0.9rem' }} aria-label="Breadcrumb">
           <Link to="/discover">Discover</Link>{product.category ? <> / <Link to={`/discover/${product.category.slug}`}>{product.category.name}</Link></> : null}
         </nav>
-        <div className="product-head">
+        <div className={`product-head${product.imageUrl ? '' : ' product-head--no-image'}`}>
           {product.imageUrl ? (
             <img className="product-head__image" src={product.imageUrl} alt={product.name} referrerPolicy="no-referrer" />
           ) : null}
@@ -132,7 +132,7 @@ export default function ProductDetail() {
         <h2>Offers</h2>
         <p className="muted" style={{ fontSize: '0.875rem', margin: 0 }}>
           Prices come from authorised retailer data and are shown only if they were checked in the last {product.offerMaxAgeHours} hours.
-          Always confirm the price on the retailer's site before you buy. Some retailer links are affiliate links: we may earn a commission.
+          Always confirm the price on the retailer's site before you buy. Some retailer links are affiliate links: we may earn a commission.{' '}
           <Link to="/affiliate-disclosure">Affiliate disclosure</Link>.
         </p>
         {product.offers.length === 0 ? (

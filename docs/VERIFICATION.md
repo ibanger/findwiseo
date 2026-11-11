@@ -1,24 +1,29 @@
 # Verification
 
-## Current status (Phases 1–3, local machine, 2026-11-11)
+## Current status (Phases 1–7, local machine, 2026-11-12)
 
-Run on macOS (arm64), Node 26.13, npm 11.20, with dependencies installed from the committed lockfiles. MySQL checks ran against a **throwaway MySQL 8.4.13 instance** started only for testing (127.0.0.1:3307, its own data folder, `--no-defaults`), not against the main local MySQL service.
+Run on macOS (arm64), Node 26.13, npm 11.20, with dependencies from the committed lockfiles. MySQL checks ran against a **throwaway MySQL 8.4.13 instance** (127.0.0.1:3307, its own data folder, `--no-defaults`), never against the main local MySQL service.
 
-| Check | Command | Result |
-|---|---|---|
-| Server unit and HTTP tests | `cd server && npm test` | 125 tests: 125 pass, 0 fail, 0 skipped |
-| Client tests | `cd client && npm test` | 17 tests: 17 pass, 0 fail, 0 skipped |
-| Client production build | `cd client && npm run build` | exit 0, JS 224 KB (69 KB gzip) |
-| MySQL integration suite | `npm run test:db` (throwaway MySQL 8.4.13, `findwiseo_test`) | 28 tests: 28 pass, 0 fail, 0 skipped |
-| Migrations 001–003 | `npm run migrate`, then `npm run migrate:status` (throwaway MySQL) | all three applied, none pending |
-| Environment check | `npm run check:env` (throwaway MySQL) | all required checks passed |
-| End-to-end API (real server process, TEST-ONLY fixtures) | curl script | health, register, me, logout, login (wrong password 401), CSRF refusal 403, search with filters, invalid currency 400, product, price history, compare, categories, brands, wishlist, alerts, preferences, outbound click, deals, assistant 501, postback 404 when disabled: all as expected |
-| CI (GitHub Actions) | push of `phase-1/foundation` | Node 22 and 24 unit and build jobs, and MySQL 8.4 integration (17/17 at that commit): all green |
+| Check | Result |
+|---|---|
+| Server unit and HTTP tests (`npm test`) | 158 tests: 158 pass, 0 fail, 0 skipped |
+| Client tests (`npm test`) | 22 tests: 22 pass, 0 fail, 0 skipped |
+| Client production build | exit 0; entry JS 192 KB (62.5 KB gzip), pages split into separate chunks |
+| MySQL integration (`npm run test:db`, schema rebuilt from 001 to 007) | 47 tests: 47 pass, 0 fail, 0 skipped |
+| `npm audit` server and client | 0 vulnerabilities each |
+| Environment check (`npm run check:env`) | all required checks passed; 7 migrations applied, none pending |
+| Browser audit: 21 pages, signed out and in, at 360, 768 and 1280 px (Chromium, axe-core 4.14 WCAG 2.1 A/AA) | 63 checks: no horizontal overflow, no console errors, 0 accessibility violations, after fixing link underlines, header button contrast, a table overflow and a no-image layout |
+| Server-rendered SEO on a running server | product title, canonical URL, Product and Breadcrumb JSON-LD; 404 and noindex for unknown products; sitemap.xml; robots.txt; CSP, HSTS and request-id headers |
+| Backup and restore drill (`deploy/backup/*.sh`) | 20 of 20 tables identical after restore; migration history intact; overwrite refused without `--yes` |
+| Live ECB rates job | 29 currencies parsed and stored (2026-11-11) |
+| CI on GitHub (`phase-1/foundation`) | green; later branches not pushed yet |
 
-Not verified yet:
-- live Cuelinks calls: no API key is configured
-- the main local MySQL database: the root password is not set yet
-- browser walk-through of the pages
+Not verified:
+- live Gemini and Cuelinks calls: no keys configured
+- real SMTP delivery: no provider chosen
+- real product feeds: none authorised yet
+- your main local MySQL database: root password not set
+- any deployment
 
 The sections below record the earlier sandbox round and are kept for history.
 
