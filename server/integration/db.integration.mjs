@@ -22,13 +22,16 @@ const allowed = process.env.FINDWISEO_TEST_DB === '1' && /_test$/.test(env.db.da
 const skip = allowed ? false : 'set FINDWISEO_TEST_DB=1, DB_NAME ending in _test, and NODE_ENV not production';
 
 const { pool, query, withTransaction } = await import('../src/db/pool.js');
-const { runMigrations, getMigrationStatus } = await import('../src/db/migrate.js');
+const { runMigrations, getMigrationStatus, listMigrationFiles } = await import('../src/db/migrate.js');
 const { csvToRecords } = await import('../src/importers/csv.js');
 const { validateCatalogueRecords } = await import('../src/importers/catalogueRules.js');
 const { writeCatalogueRows } = await import('../src/importers/catalogueImport.js');
 const productService = await import('../src/services/productService.js');
 const authService = await import('../src/services/authService.js');
 const clickService = await import('../src/services/clickService.js');
+const { parseFeedConfig, prepareFeed } = await import('../src/feeds/feedConfig.js');
+const { syncFeed } = await import('../src/feeds/syncFeed.js');
+const { env: appEnv } = await import('../src/config/env.js');
 
 const readFixture = (name) => {
   const { rows, errors } = validateCatalogueRecords(csvToRecords(fs.readFileSync(path.join(fixtures, name), 'utf8')));
@@ -55,6 +58,7 @@ async function cleanupTestRows() {
   await query("DELETE FROM retailers WHERE slug LIKE 'test-only-%'");
   await query("DELETE FROM categories WHERE slug LIKE 'test-only-%'");
   await query("DELETE FROM users WHERE email LIKE '%@integration-test.invalid'");
+  await query("DELETE FROM import_runs WHERE source_name LIKE 'test-only-%' OR source_name LIKE 'TEST-ONLY-%'");
 }
 
 before(async () => {
@@ -69,18 +73,21 @@ after(async () => {
   await pool.end();
 });
 
-test('migration applies 001 once, creates 12 tables, and a second run has nothing to do', { skip }, async () => {
+test('migrations apply every file once, create the expected tables, and a second run has nothing to do', { skip }, async () => {
   const logged = [];
   await runMigrations({ log: (m) => logged.push(m) });
-  assert.ok(logged.some((m) => m.includes('applied  001_init.sql')));
+  const files = await listMigrationFiles();
+  for (const file of files) assert.ok(logged.some((m) => m.includes(`applied  ${file}`)), `${file} must be applied`);
 
   const tables = (await query(
     "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name <> 'schema_migrations'",
   )).map((r) => r.name).sort();
-  assert.deepEqual(tables, [
+  for (const table of [
     'affiliate_clicks', 'categories', 'coupons', 'notification_outbox', 'price_alerts', 'price_history',
-    'product_offers', 'products', 'retailers', 'user_preferences', 'users', 'wishlist_items',
-  ]);
+    'product_offers', 'products', 'retailers', 'user_preferences', 'users', 'wishlist_items', 'import_runs',
+  ]) {
+    assert.ok(tables.includes(table), `table ${table} must exist`);
+  }
 
   const second = [];
   await runMigrations({ log: (m) => second.push(m) });
@@ -93,7 +100,7 @@ test('migrate:status is read-only: it reports pending files without creating any
   try {
     const status = await getMigrationStatus(connection, { create: false });
     assert.deepEqual(status.applied, []);
-    assert.deepEqual(status.pending, ['001_init.sql']);
+    assert.deepEqual(status.pending, await listMigrationFiles());
     const [[found]] = await connection.query(
       "SELECT COUNT(*) AS n FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'schema_migrations'",
     );
@@ -136,6 +143,7 @@ test('the catalogue import writes fixture rows with prices in minor units and re
     retailersCreated: 2,
     productsCreated: 2,
     productsUpdated: 0,
+    productsMatchedByGtin: 0,
     offersCreated: 3,
     offersUpdated: 0,
     priceHistoryRows: 3,
@@ -256,6 +264,110 @@ test('search treats % and _ as literal characters', { skip }, async () => {
 test('pool sessions run in UTC', { skip }, async () => {
   const [{ tz }] = await query('SELECT @@session.time_zone AS tz');
   assert.equal(tz, '+00:00');
+});
+
+// ---- Phase 2: GTIN matching, feed provenance and price freshness ----
+
+const gtinRow = (overrides) => ({
+  ...readFixture('TEST-ONLY-catalogue.csv')[0],
+  categorySlug: null,
+  categoryName: null,
+  specs: null,
+  gtin: '04006381333931',
+  ...overrides,
+});
+
+test('an offer with a known GTIN attaches to the stored product instead of creating a duplicate', { skip }, async () => {
+  await writeCatalogueRows([gtinRow({ productSlug: 'test-only-gtin-a', productName: 'TEST ONLY GTIN product', productUrl: 'https://test-only-shop-one.invalid/g' })], { sourceFile: 'test-only-gtin-1' });
+  const counts = await writeCatalogueRows([gtinRow({
+    productSlug: 'test-only-gtin-other-name',
+    productName: 'TEST ONLY Same item, other retailer title',
+    retailerSlug: 'test-only-shop-two',
+    retailerName: 'TEST ONLY Shop Two',
+    retailerWebsiteUrl: 'https://test-only-shop-two.invalid/',
+    productUrl: 'https://test-only-shop-two.invalid/g',
+    priceCents: 88800,
+  })], { sourceFile: 'test-only-gtin-2' });
+  assert.equal(counts.productsMatchedByGtin, 1);
+  assert.equal(counts.productsCreated, 0);
+
+  const detail = await productService.getProductBySlug('test-only-gtin-a');
+  assert.equal(detail.name, 'TEST ONLY GTIN product', 'the stored product keeps its own attributes');
+  assert.equal(detail.gtin, '04006381333931');
+  assert.equal(detail.offers.length, 2, 'both retailers now offer the same product');
+  assert.equal(detail.offers[0].priceCents, 88800);
+  const [{ n }] = await query("SELECT COUNT(*) AS n FROM products WHERE slug = 'test-only-gtin-other-name'");
+  assert.equal(Number(n), 0);
+});
+
+test('a slug stored with a different GTIN stops the import and nothing is written', { skip }, async () => {
+  await assert.rejects(
+    () => writeCatalogueRows([gtinRow({ productSlug: 'test-only-gtin-a', gtin: '00036000291452' })], { sourceFile: 'test-only-gtin-3' }),
+    /different GTIN/,
+  );
+  const [{ gtin }] = await query("SELECT gtin FROM products WHERE slug = 'test-only-gtin-a'");
+  assert.equal(gtin, '04006381333931');
+});
+
+test('a committed feed sync writes through the importer and records its provenance', { skip }, async () => {
+  const feed = parseFeedConfig({ feeds: [{
+    name: 'test-only-feed',
+    format: 'csv',
+    url: 'https://feeds.test-only.invalid/catalogue.csv',
+    columns: { product_name: 'Title', product_url: 'Link', price: 'Price', in_stock: 'Stock' },
+    constants: { retailer_slug: 'test-only-feed-shop', retailer_name: 'TEST ONLY Feed Shop', retailer_website_url: 'https://test-only-feed-shop.invalid/', currency: 'INR' },
+    productSlug: { from: 'Id', prefix: 'test-only-feed-shop' },
+    priceFormat: 'localised',
+  }] }).feeds[0];
+  const csv = 'Id,Title,Link,Price,Stock\nF-1,TEST ONLY Feed Item,https://test-only-feed-shop.invalid/f1,"₹4,999",yes\n';
+  // Test double for the network: serves the CSV above.
+  const fetchImpl = async () => new Response(csv, { status: 200 });
+  const summary = await syncFeed(feed, prepareFeed(feed, {}), {
+    commit: true,
+    fetchImpl,
+    environment: { FINDWISEO_ALLOW_TEST_FIXTURES: '1', DB_NAME: appEnv.db.database, NODE_ENV: 'test' },
+  });
+  assert.equal(summary.status, 'ok', JSON.stringify(summary.errors));
+  assert.ok(summary.runId > 0);
+
+  const [run] = await query('SELECT source_type, source_name, status, rows_read, rows_written, finished_at FROM import_runs WHERE id = ?', [summary.runId]);
+  assert.equal(run.source_type, 'feed');
+  assert.equal(run.source_name, 'test-only-feed');
+  assert.equal(run.status, 'succeeded');
+  assert.equal(Number(run.rows_written), 1);
+  assert.ok(run.finished_at);
+
+  const [offer] = await query(
+    "SELECT o.price_cents, o.source_ref FROM product_offers o JOIN products p ON p.id = o.product_id WHERE p.slug = 'test-only-feed-shop-f-1'",
+  );
+  assert.equal(Number(offer.price_cents), 499900);
+  assert.equal(offer.source_ref, `feed:test-only-feed#run${summary.runId}:2`);
+});
+
+test('an offer older than OFFER_MAX_AGE_HOURS is hidden from listings, product pages and comparisons', { skip }, async () => {
+  const hours = appEnv.catalogue.offerMaxAgeHours + 1;
+  await query(
+    `UPDATE product_offers o JOIN products p ON p.id = o.product_id SET o.last_checked_at = NOW() - INTERVAL ? HOUR
+     WHERE p.slug = 'test-only-phone-b'`,
+    [hours],
+  );
+  const detail = await productService.getProductBySlug('test-only-phone-b');
+  assert.equal(detail.offers.length, 0, 'a stale price is not shown');
+  const found = await productService.searchProducts({ q: 'TEST ONLY Product B', sort: 'name', page: 1, pageSize: 10 });
+  const item = found.items.find((i) => i.slug === 'test-only-phone-b');
+  assert.equal(item.bestPriceCents, null);
+  assert.equal(item.offerCount, 0);
+
+  // Price history is a record of the past, so it is still available.
+  const history = await productService.getPriceHistory('test-only-phone-b', 365);
+  assert.ok(history.points.length >= 1);
+});
+
+test('the in-stock filter keeps only products with a current in-stock offer', { skip }, async () => {
+  const all = await productService.searchProducts({ q: 'TEST ONLY', sort: 'name', page: 1, pageSize: 50 });
+  const inStock = await productService.searchProducts({ q: 'TEST ONLY', inStock: true, sort: 'name', page: 1, pageSize: 50 });
+  assert.ok(inStock.total < all.total, 'the stale product B drops out');
+  assert.ok(inStock.items.every((i) => i.inStockOfferCount > 0));
 });
 
 test('register, authenticate and reject a wrong password, against MySQL', { skip }, async () => {

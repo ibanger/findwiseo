@@ -13,7 +13,23 @@ export const REQUIRED_COLUMNS = [
   'in_stock',
 ];
 
-export const OPTIONAL_COLUMNS = ['brand', 'category_slug', 'category_name', 'description', 'image_url', 'specs_json'];
+export const OPTIONAL_COLUMNS = ['brand', 'category_slug', 'category_name', 'description', 'image_url', 'specs_json', 'gtin'];
+
+// GTIN (EAN-13, UPC-12, GTIN-8, GTIN-14) with the GS1 check digit verified, returned as 14 digits.
+// Normalising to 14 digits makes a UPC-12 and the EAN-13 of the same product compare equal.
+// Returns null when the value is not a valid GTIN. Spaces and hyphens are ignored.
+export function normaliseGtin(raw) {
+  const digits = String(raw ?? '').replace(/[\s-]/g, '');
+  if (!/^(\d{8}|\d{12}|\d{13}|\d{14})$/.test(digits)) return null;
+  const padded = digits.padStart(14, '0');
+  if (/^0+$/.test(padded)) return null;
+  let sum = 0;
+  for (let i = 0; i < 13; i += 1) {
+    sum += Number(padded[i]) * (i % 2 === 0 ? 3 : 1);
+  }
+  const check = (10 - (sum % 10)) % 10;
+  return check === Number(padded[13]) ? padded : null;
+}
 
 import { SUPPORTED_CURRENCIES } from '../config/currencies.js';
 
@@ -106,6 +122,7 @@ export function validateCatalogueRecords({ headers, records }) {
   const seenOffers = new Map(); // product_slug|retailer_slug -> line
   const productFacts = new Map(); // product_slug -> { name, brand }
   const retailerFacts = new Map(); // retailer_slug -> { name, website }
+  const gtinOwners = new Map(); // gtin -> { slug, line }
 
   for (const { line, values: v } of records) {
     const rowErrors = [];
@@ -145,6 +162,21 @@ export function validateCatalogueRecords({ headers, records }) {
     const specs = parseSpecs(v.specs_json);
     if (!specs.ok) fail('specs_json', specs.message);
 
+    let gtin = null;
+    if (v.gtin) {
+      gtin = normaliseGtin(v.gtin);
+      if (!gtin) {
+        fail('gtin', 'Must be a valid GTIN (8, 12, 13 or 14 digits with a correct check digit)');
+      } else if (v.product_slug) {
+        const owner = gtinOwners.get(gtin);
+        if (owner && owner.slug !== v.product_slug) {
+          fail('gtin', `The same GTIN is used by product_slug "${owner.slug}" on line ${owner.line}`);
+        } else if (!owner) {
+          gtinOwners.set(gtin, { slug: v.product_slug, line });
+        }
+      }
+    }
+
     const hasCategorySlug = Boolean(v.category_slug);
     const hasCategoryName = Boolean(v.category_name);
     if (hasCategorySlug !== hasCategoryName) fail('category_slug', 'category_slug and category_name must be given together');
@@ -170,6 +202,7 @@ export function validateCatalogueRecords({ headers, records }) {
         description: v.description || '',
         imageUrl: v.image_url || '',
         specsJson: specs.ok && specs.value ? JSON.stringify(specs.value) : '',
+        gtin: gtin || '',
       };
       const previous = productFacts.get(v.product_slug);
       if (previous && JSON.stringify(previous.facts) !== JSON.stringify(facts)) {
@@ -198,6 +231,7 @@ export function validateCatalogueRecords({ headers, records }) {
       productSlug: v.product_slug,
       productName: v.product_name,
       brand: v.brand || null,
+      gtin,
       description: v.description || null,
       imageUrl,
       specs: specs.value,

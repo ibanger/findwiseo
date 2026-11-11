@@ -1,7 +1,7 @@
 import { query } from '../db/pool.js';
 import { env } from '../config/env.js';
 import { conflict, notFound } from '../utils/httpError.js';
-import { BEST_OFFER_JOIN } from './productService.js';
+import { BEST_OFFER_JOIN, bestOfferParams } from './productService.js';
 
 // Wishlist, price alerts, preferences and deals. Every query is scoped to the authenticated user where relevant.
 
@@ -16,7 +16,7 @@ export async function getWishlist(userId) {
      ${BEST_OFFER_JOIN}
      WHERE w.user_id = ?
      ORDER BY w.created_at DESC`,
-    [currency, userId],
+    [...bestOfferParams(currency), userId],
   );
   return rows.map((row) => ({
     id: Number(row.id),

@@ -71,6 +71,18 @@ export const toMinorUnits = (input) => {
   return minor > 0 ? minor : null;
 };
 
+// "Checked 3 hours ago" style text for when a price was last confirmed by an import or feed sync.
+export const formatCheckedAt = (value, now = Date.now()) => {
+  const t = value ? new Date(value).getTime() : NaN;
+  if (!Number.isFinite(t)) return 'Not recorded';
+  const minutes = Math.max(0, Math.round((now - t) / 60000));
+  if (minutes < 1) return 'Just now';
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 48) return `${hours} h ago`;
+  return `${Math.round(hours / 24)} days ago`;
+};
+
 // Short label such as "INR" or "₹" for form fields.
 export const currencySymbol = (currency = MARKET_CURRENCY) => {
   const part = new Intl.NumberFormat(CURRENCY_LOCALES[currency] || 'en-IN', { style: 'currency', currency })

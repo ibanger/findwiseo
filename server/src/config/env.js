@@ -39,7 +39,13 @@ const marketCurrency = (process.env.DEFAULT_CURRENCY || 'INR').toUpperCase();
 if (!isSupportedCurrency(marketCurrency)) {
   throw new Error(`DEFAULT_CURRENCY must be one of ${SUPPORTED_CURRENCIES.join(', ')}`);
 }
-const marketCountry = (process.env.DEFAULT_COUNTRY || 'IN').toUpperCase();
+// Offers whose price was not refreshed by an import or feed sync within this many hours are not shown.
+const offerMaxAgeHours = Number(process.env.OFFER_MAX_AGE_HOURS || 72);
+if (!Number.isInteger(offerMaxAgeHours) || offerMaxAgeHours < 1 || offerMaxAgeHours > 8760) {
+  throw new Error('OFFER_MAX_AGE_HOURS must be a whole number of hours between 1 and 8760');
+}
+
+const marketCountry =(process.env.DEFAULT_COUNTRY || 'IN').toUpperCase();
 if (!/^[A-Z]{2}$/.test(marketCountry)) {
   throw new Error('DEFAULT_COUNTRY must be a 2-letter country code');
 }
@@ -57,6 +63,11 @@ export const env = {
   market: {
     currency: marketCurrency,
     country: marketCountry,
+  },
+
+  catalogue: {
+    // A price older than this is treated as unverified and hidden from listings, product pages and comparisons.
+    offerMaxAgeHours,
   },
 
   db: {

@@ -6,11 +6,15 @@ import ProductCard from '../components/ProductCard.jsx';
 export default function Discovery() {
   const { category } = useParams();
   const [categories, setCategories] = useState([]);
+  const [categoriesLoaded, setCategoriesLoaded] = useState(false);
   const [products, setProducts] = useState(null);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    api('/api/categories').then((d) => setCategories(d.categories)).catch(() => setError('Could not load categories.'));
+    api('/api/categories')
+      .then((d) => setCategories(d.categories))
+      .catch(() => setError('Could not load categories.'))
+      .finally(() => setCategoriesLoaded(true));
   }, []);
 
   useEffect(() => {
@@ -21,6 +25,20 @@ export default function Discovery() {
   }, [category]);
 
   const current = useMemo(() => categories.find((c) => c.slug === category), [categories, category]);
+
+  // An unknown category slug must not be presented as "All categories" with an empty list.
+  if (category && categoriesLoaded && !error && !current) {
+    return (
+      <section className="section">
+        <div className="container stack">
+          <p className="eyebrow">Discover</p>
+          <h1>Category not found</h1>
+          <p>There is no category at this address.</p>
+          <div><Link className="btn" to="/discover">Browse all categories</Link></div>
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section className="section">

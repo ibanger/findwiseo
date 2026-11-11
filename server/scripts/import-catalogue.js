@@ -13,6 +13,7 @@ import { pool } from '../src/db/pool.js';
 import { csvToRecords } from '../src/importers/csv.js';
 import { validateCatalogueRecords } from '../src/importers/catalogueRules.js';
 import { writeCatalogueRows } from '../src/importers/catalogueImport.js';
+import { startImportRun, finishImportRun } from '../src/importers/importRuns.js';
 import { findTestFixtureRows, TEST_FIXTURE_PREFIX } from '../src/importers/catalogueRules.js';
 import { env } from '../src/config/env.js';
 
@@ -71,9 +72,17 @@ export async function run(argv) {
     return 0;
   }
 
-  const counts = await writeCatalogueRows(rows, { sourceFile });
-  console.log('Committed:', JSON.stringify(counts));
-  return 0;
+  const runId = await startImportRun({ sourceType: 'csv-file', sourceName: sourceFile, rowsRead: parsed.records.length });
+  try {
+    const counts = await writeCatalogueRows(rows, { sourceFile });
+    await finishImportRun(runId, { status: 'succeeded', rowsWritten: rows.length, counts });
+    console.log(`Committed (import run ${runId}):`, JSON.stringify(counts));
+    return 0;
+  } catch (error) {
+    // The write is one transaction, so nothing from this file was stored. Record why.
+    await finishImportRun(runId, { status: 'failed', errorCount: 1, message: error.message }).catch(() => {});
+    throw error;
+  }
 }
 
 // Only run when executed directly, so tests can import run() without side effects.

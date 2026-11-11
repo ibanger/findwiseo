@@ -34,6 +34,8 @@ export const productSearchSchema = z.object({
   maxPrice: z.coerce.number().int().nonnegative().optional(),
   // Listing prices and price filters use one currency. Defaults to the launch market currency (see productService).
   currency: currencyCode.optional(),
+  // "true" or "1" limits results to products with at least one in-stock offer.
+  inStock: z.enum(['true', 'false', '1', '0']).transform((v) => v === 'true' || v === '1').optional(),
   sort: z.enum(['relevance', 'price_asc', 'price_desc', 'name']).default('relevance'),
   page: z.coerce.number().int().min(1).max(1000).default(1),
   pageSize: z.coerce.number().int().min(1).max(50).default(20),
