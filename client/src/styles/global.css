@@ -181,3 +181,8 @@ p a:not(.btn), li a:not(.btn):not(.badge), td a:not(.btn), figcaption a, .prose 
 .nav a.btn:hover { color: #fff; }
 .nav a.btn--ghost, .nav a.btn--ghost:hover { color: var(--indigo); }
 .product-head--no-image { grid-template-columns: 1fr; }
+
+/* Google Sign-In */
+.btn--google { display: inline-flex; align-items: center; justify-content: center; gap: 0.6rem; width: 100%; }
+.divider { display: flex; align-items: center; gap: 0.75rem; margin: 0; font-size: 0.85rem; color: var(--text-2); }
+.divider::before, .divider::after { content: ''; flex: 1; border-top: 1px solid var(--border); }

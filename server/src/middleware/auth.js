@@ -47,6 +47,8 @@ export async function optionalAuth(req, res, next) {
     const version = await sessionStore.currentVersion(Number(payload.sub));
     if (version !== null && version === Number(payload.sv || 0)) {
       req.user = { id: Number(payload.sub), email: payload.email };
+      // When this session was signed (seconds). Used for actions that need a recent sign-in.
+      Object.defineProperty(req.user, 'issuedAt', { value: Number(payload.iat), enumerable: false });
     }
     return next();
   } catch (error) {

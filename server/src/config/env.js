@@ -82,6 +82,20 @@ if (trustProxy !== false && (!Number.isInteger(trustProxy) || trustProxy < 0 || 
   throw new Error('TRUST_PROXY must be false or the number of proxies in front of Node (0-5)');
 }
 
+// Google Sign-In (OAuth 2.0 authorization code flow with PKCE). Enabled only when both id and secret are set.
+// The callback must be registered exactly in Google Cloud Console and must be on the site origin, because the
+// session cookie is set on the callback response.
+const googleClientId = (process.env.GOOGLE_CLIENT_ID || '').trim();
+const googleClientSecret = process.env.GOOGLE_CLIENT_SECRET || '';
+const googleCallbackUrl = (process.env.GOOGLE_CALLBACK_URL || `${appUrl}/api/auth/google/callback`).trim();
+if (googleClientId || googleClientSecret) {
+  if (!googleClientId || !googleClientSecret) throw new Error('GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET must be set together');
+  if (!/^[\w.-]+\.apps\.googleusercontent\.com$/.test(googleClientId)) throw new Error('GOOGLE_CLIENT_ID must be the client ID ending in .apps.googleusercontent.com');
+  let parsed;
+  try { parsed = new URL(googleCallbackUrl); } catch { throw new Error('GOOGLE_CALLBACK_URL must be an absolute URL'); }
+  if (parsed.pathname !== '/api/auth/google/callback' || parsed.search || parsed.hash) throw new Error('GOOGLE_CALLBACK_URL must end with /api/auth/google/callback and have no query or fragment');
+}
+
 const marketCountry = (process.env.DEFAULT_COUNTRY || 'IN').toUpperCase();
 if (!/^[A-Z]{2}$/.test(marketCountry)) {
   throw new Error('DEFAULT_COUNTRY must be a 2-letter country code');
@@ -159,6 +173,12 @@ export const env = {
     timeoutMs: cuelinksTimeoutMs,
   },
 
+  google: {
+    clientId: googleClientId,
+    clientSecret: googleClientSecret,
+    callbackUrl: googleCallbackUrl,
+  },
+
   // Google Gemini (docs/AI_ASSISTANT.md). GEMINI_API_KEY is the documented variable name; AI_API_KEY is still read
   // for configurations written before Phase 5. The key is only ever sent to Google, never to the browser.
   ai: {
@@ -179,6 +199,8 @@ if (isProduction) {
   if (!/^https:\/\//.test(env.clientOrigin)) problems.push('CLIENT_ORIGIN must be an https URL');
   if (!env.auth.cookieSecure) problems.push('cookies must be Secure in production');
   if (!/^https:\/\//.test(env.appUrl)) problems.push('APP_URL must be the https address of the site');
+  if (env.google.clientId && !/^https:\/\//.test(env.google.callbackUrl)) problems.push('GOOGLE_CALLBACK_URL must be https in production');
+  if (env.google.clientId && new URL(env.google.callbackUrl).origin !== new URL(env.appUrl).origin) problems.push('GOOGLE_CALLBACK_URL must be on the APP_URL origin (the session cookie is set there)');
   if (env.mail.transport === 'log') problems.push('MAIL_TRANSPORT=log prints emails, including one-time links, and is for development only');
   if (env.mail.transport === 'smtp' && (!env.mail.smtp.host || !env.mail.from)) problems.push('MAIL_TRANSPORT=smtp needs SMTP_HOST and MAIL_FROM');
   if (problems.length) {

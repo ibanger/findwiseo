@@ -122,7 +122,10 @@ export const verifyEmailSchema = z.object({ token: oneTimeToken });
 export const forgotPasswordSchema = z.object({ email });
 export const resetPasswordSchema = z.object({ token: oneTimeToken, password });
 export const unsubscribeSchema = z.object({ u: z.coerce.number().int().positive(), t: z.string().min(10).max(200) });
-export const deleteAccountSchema = z.object({ password: z.string().min(1).max(128) });
+// Password accounts confirm with their password; Google-only accounts type DELETE (checked in the service).
+export const deleteAccountSchema = z
+  .object({ password: z.string().min(1).max(128).optional(), confirm: z.string().max(20).optional() })
+  .refine((v) => v.password || v.confirm, { message: 'Enter your password, or type DELETE' });
 export const marketQuery = z.object({
   country: z.string().trim().toUpperCase().refine((c) => Object.prototype.hasOwnProperty.call(MARKETS, c), { message: 'Unsupported country' }).optional(),
 });

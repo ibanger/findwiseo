@@ -15,6 +15,8 @@ export default function Profile() {
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [deletePassword, setDeletePassword] = useState('');
+  const [deleteConfirm, setDeleteConfirm] = useState('');
+  const hasPassword = user?.hasPassword !== false;
   const [busy, setBusy] = useState('');
 
   useEffect(() => {
@@ -76,7 +78,7 @@ export default function Profile() {
     e.preventDefault();
     if (!window.confirm('Delete your account permanently? Your wishlist, price alerts and preferences will be removed. This cannot be undone.')) return;
     run('delete', async () => {
-      await api('/api/account', { method: 'DELETE', body: { password: deletePassword } });
+      await api('/api/account', { method: 'DELETE', body: hasPassword ? { password: deletePassword } : { confirm: deleteConfirm } });
       setUser(null);
       navigate('/', { replace: true });
     });
@@ -106,6 +108,12 @@ export default function Profile() {
             <input id="email" className="input" value={user?.email || ''} disabled />
           </div>
           <div><button className="btn" type="submit" disabled={busy === 'profile'}>Save profile</button></div>
+          {user?.googleLinked ? <p className="muted" style={{ margin: 0, fontSize: '0.9rem' }}>Google sign-in is linked to this account.</p> : null}
+          {!hasPassword ? (
+            <p className="muted" style={{ margin: 0, fontSize: '0.9rem' }}>
+              This account has no password. To also sign in with a password, use <a href="/forgot-password">Forgot password</a> with this email address.
+            </p>
+          ) : null}
         </form>
 
         {prefs ? (
@@ -142,11 +150,19 @@ export default function Profile() {
         <form className="card stack" onSubmit={deleteAccount}>
           <h3>Delete account</h3>
           <p style={{ margin: 0 }}>Permanently deletes your account, wishlist, price alerts and preferences, and signs you out everywhere.</p>
-          <div className="field">
-            <label htmlFor="delete-password">Confirm with your password</label>
-            <input id="delete-password" className="input" type="password" autoComplete="current-password" value={deletePassword} onChange={(e) => setDeletePassword(e.target.value)} required />
-          </div>
-          <div><button className="btn" type="submit" disabled={busy === 'delete' || !deletePassword}>Delete my account</button></div>
+          {hasPassword ? (
+            <div className="field">
+              <label htmlFor="delete-password">Confirm with your password</label>
+              <input id="delete-password" className="input" type="password" autoComplete="current-password" value={deletePassword} onChange={(e) => setDeletePassword(e.target.value)} required />
+            </div>
+          ) : (
+            <div className="field">
+              <label htmlFor="delete-confirm">Type DELETE to confirm</label>
+              <input id="delete-confirm" className="input" value={deleteConfirm} onChange={(e) => setDeleteConfirm(e.target.value)} required autoComplete="off" />
+              <span className="muted" style={{ fontSize: '0.85rem' }}>Your account signs in with Google. For your security, this works within 15 minutes of signing in.</span>
+            </div>
+          )}
+          <div><button className="btn" type="submit" disabled={busy === 'delete' || (hasPassword ? !deletePassword : deleteConfirm !== 'DELETE')}>Delete my account</button></div>
         </form>
 
         {message ? <p className="notice" role="status">{message}</p> : null}

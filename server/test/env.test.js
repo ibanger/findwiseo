@@ -108,3 +108,18 @@ test('production refuses a missing https APP_URL, the console mail transport, an
   assert.match(loadWith({ ...base, APP_URL: 'https://example.invalid' }).err, /SMTP_HOST and MAIL_FROM/, 'smtp is the production default');
   assert.equal(loadWith({ ...base, APP_URL: 'https://example.invalid', SMTP_HOST: 'smtp.example.invalid', MAIL_FROM: 'x@example.invalid' }).code, 0);
 });
+
+test('Google Sign-In settings: id and secret together, a real client id format, and the exact callback path', () => {
+  const dev = { NODE_ENV: 'development' };
+  assert.match(loadWith({ ...dev, GOOGLE_CLIENT_ID: 'x.apps.googleusercontent.com' }).err, /must be set together/);
+  assert.match(loadWith({ ...dev, GOOGLE_CLIENT_ID: 'not-a-client-id', GOOGLE_CLIENT_SECRET: 's' }).err, /apps\.googleusercontent\.com/);
+  assert.match(loadWith({ ...dev, GOOGLE_CLIENT_ID: 'x.apps.googleusercontent.com', GOOGLE_CLIENT_SECRET: 's', GOOGLE_CALLBACK_URL: 'http://localhost:5173/oauth/cb' }).err, /\/api\/auth\/google\/callback/);
+  assert.equal(loadWith({ ...dev, GOOGLE_CLIENT_ID: 'x.apps.googleusercontent.com', GOOGLE_CLIENT_SECRET: 's' }).code, 0, 'callback defaults to APP_URL + /api/auth/google/callback');
+});
+
+test('production requires the Google callback to be https and on the site origin', () => {
+  const prod = { NODE_ENV: 'production', JWT_SECRET: STRONG_SECRET, DB_PASSWORD: 'x', CLIENT_ORIGIN: 'https://example.invalid', APP_URL: 'https://example.invalid', MAIL_TRANSPORT: 'disabled', GOOGLE_CLIENT_ID: 'x.apps.googleusercontent.com', GOOGLE_CLIENT_SECRET: 's' };
+  assert.equal(loadWith(prod).code, 0);
+  assert.match(loadWith({ ...prod, GOOGLE_CALLBACK_URL: 'http://example.invalid/api/auth/google/callback' }).err, /must be https/);
+  assert.match(loadWith({ ...prod, GOOGLE_CALLBACK_URL: 'https://api.other.invalid/api/auth/google/callback' }).err, /APP_URL origin/);
+});

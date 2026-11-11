@@ -40,7 +40,7 @@ export async function resetPassword(token, password) {
   if (!userId) throw badRequest('This reset link is invalid or has expired. Ask for a new one.');
   const hash = await bcrypt.hash(password, BCRYPT_ROUNDS);
   await query(
-    `UPDATE users SET password_hash = ?, session_version = session_version + 1,
+    `UPDATE users SET password_hash = ?, password_login_enabled = 1, session_version = session_version + 1,
        email_verified_at = COALESCE(email_verified_at, NOW()) WHERE id = ?`,
     [hash, userId],
   );
@@ -106,10 +106,20 @@ export async function exportAccountData(userId) {
 // Permanently deletes the account after re-checking the password. Wishlist, alerts, preferences and tokens are
 // removed with it (ON DELETE CASCADE). Click records are kept without the user link (ON DELETE SET NULL), and
 // queued or sent emails to the account are deleted because they contain the address.
-export async function deleteAccount(userId, password) {
-  const [user] = await query('SELECT id, password_hash FROM users WHERE id = ?', [userId]);
+// Accounts without a password (Google sign-in) confirm by typing DELETE, and only within 15 minutes of signing in,
+// so a session left open on a shared computer cannot be used to delete the account later.
+export const RECENT_SIGN_IN_SECONDS = 15 * 60;
+
+export async function deleteAccount(userId, password, { confirm, sessionIssuedAt } = {}) {
+  const [user] = await query('SELECT id, password_hash, password_login_enabled FROM users WHERE id = ?', [userId]);
   if (!user) throw unauthorized();
-  if (!(await bcrypt.compare(password, user.password_hash))) throw unauthorized('Password is incorrect');
+  if (Number(user.password_login_enabled) === 0) {
+    if (confirm !== 'DELETE') throw badRequest('Type DELETE to confirm');
+    const age = Math.floor(Date.now() / 1000) - Number(sessionIssuedAt || 0);
+    if (!sessionIssuedAt || age > RECENT_SIGN_IN_SECONDS) throw unauthorized('For your security, sign in again (with Google) and then delete your account within 15 minutes');
+  } else if (!password || !(await bcrypt.compare(password, user.password_hash))) {
+    throw unauthorized('Password is incorrect');
+  }
   await withTransaction(async (tx) => {
     await tx.query('DELETE FROM notification_outbox WHERE user_id = ?', [userId]);
     await tx.query('DELETE FROM users WHERE id = ?', [userId]);

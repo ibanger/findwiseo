@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../lib/AuthContext.jsx';
+import GoogleButton from '../components/GoogleButton.jsx';
 
 export default function Register() {
   const { register } = useAuth();
@@ -32,7 +33,9 @@ export default function Register() {
       <div className="container narrow">
         <p className="eyebrow">Create account</p>
         <h1>Join findwiseo</h1>
-        <form className="card stack" onSubmit={submit} noValidate>
+        <div className="card stack">
+          <GoogleButton returnTo="/dashboard" label="Sign up with Google" />
+          <form className="stack" onSubmit={submit} noValidate>
           <div className="field">
             <label htmlFor="name">Display name</label>
             <input id="name" className="input" autoComplete="name" value={values.displayName} onChange={change('displayName')} required />
@@ -51,7 +54,8 @@ export default function Register() {
           </div>
           {error ? <p className="error" role="alert">{error}</p> : null}
           <button className="btn" type="submit" disabled={busy}>{busy ? 'Creating account…' : 'Create account'}</button>
-        </form>
+          </form>
+        </div>
         <p style={{ marginTop: '1rem' }}>Already have an account? <Link to="/login">Log in</Link></p>
       </div>
     </section>

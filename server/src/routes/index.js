@@ -1,5 +1,6 @@
 import express, { Router } from 'express';
 import * as affiliate from '../controllers/affiliateController.js';
+import * as googleAuth from '../controllers/googleAuthController.js';
 import * as auth from '../controllers/authController.js';
 import * as products from '../controllers/productController.js';
 import * as user from '../controllers/userController.js';
@@ -38,6 +39,10 @@ router.post('/auth/login', authLimiter, validate(s.loginSchema), loginAccountLim
 router.post('/auth/logout', auth.logout);
 router.get('/auth/me', wrap(auth.me));
 router.patch('/auth/profile', requireAuth, auth.validateUpdateProfile, wrap(auth.updateProfile));
+// Google Sign-In (GET only: browser navigations; the signed state cookie protects the callback)
+router.get('/auth/providers', googleAuth.providers);
+router.get('/auth/google', authLimiter, googleAuth.start);
+router.get('/auth/google/callback', authLimiter, wrap(googleAuth.callback));
 router.post('/auth/verify-email', authLimiter, validate(s.verifyEmailSchema), wrap(auth.verifyEmail));
 router.post('/auth/resend-verification', requireAuth, authLimiter, wrap(auth.resendVerification));
 router.post('/auth/forgot-password', authLimiter, validate(s.forgotPasswordSchema), wrap(auth.forgotPassword));

@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../lib/AuthContext.jsx';
+import GoogleButton, { googleErrorMessage } from '../components/GoogleButton.jsx';
 
 export default function Login() {
   const { login } = useAuth();
@@ -8,7 +9,8 @@ export default function Login() {
   const location = useLocation();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [error, setError] = useState('');
+  const [params] = useSearchParams();
+  const [error, setError] = useState(() => googleErrorMessage(params.get('error')));
   const [busy, setBusy] = useState(false);
 
   const submit = async (e) => {
@@ -30,7 +32,9 @@ export default function Login() {
       <div className="container narrow">
         <p className="eyebrow">Log in</p>
         <h1>Welcome back</h1>
-        <form className="card stack" onSubmit={submit} noValidate>
+        <div className="card stack" style={{ marginBottom: '1rem' }}>
+          <GoogleButton returnTo={location.state?.from || '/dashboard'} />
+          <form className="stack" onSubmit={submit} noValidate>
           <div className="field">
             <label htmlFor="email">Email</label>
             <input id="email" className="input" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
@@ -41,7 +45,8 @@ export default function Login() {
           </div>
           {error ? <p className="error" role="alert">{error}</p> : null}
           <button className="btn" type="submit" disabled={busy}>{busy ? 'Logging in…' : 'Log in'}</button>
-        </form>
+          </form>
+        </div>
         <p style={{ marginTop: '1rem' }}><Link to="/forgot-password">Forgot your password?</Link></p>
         <p>New here? <Link to="/register">Create an account</Link></p>
       </div>

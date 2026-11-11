@@ -15,6 +15,8 @@ export function publicUser(row) {
     displayName: row.display_name,
     emailVerified: Boolean(row.email_verified_at),
     sessionVersion: Number(row.session_version || 0),
+    hasPassword: row.password_login_enabled === undefined ? true : Boolean(Number(row.password_login_enabled)),
+    googleLinked: Boolean(row.google_sub),
   };
 }
 
@@ -25,7 +27,7 @@ export function clientUser(user) {
   return rest;
 }
 
-const USER_COLUMNS = 'id, email, display_name, email_verified_at, session_version';
+const USER_COLUMNS = 'id, email, display_name, email_verified_at, session_version, google_sub, password_login_enabled';
 
 export async function registerUser({ email, password, displayName }) {
   const existing = await query('SELECT id FROM users WHERE email = ? LIMIT 1', [email]);
@@ -48,7 +50,7 @@ export async function registerUser({ email, password, displayName }) {
     throw error;
   }
 
-  return { id: Number(userId), email, displayName, emailVerified: false, sessionVersion: 0 };
+  return { id: Number(userId), email, displayName, emailVerified: false, sessionVersion: 0, hasPassword: true, googleLinked: false };
 }
 
 export async function authenticateUser({ email, password }) {
@@ -56,7 +58,9 @@ export async function authenticateUser({ email, password }) {
   const row = rows[0];
   const hashToCheck = row ? row.password_hash : DUMMY_HASH;
   const valid = await bcrypt.compare(password, hashToCheck);
-  if (!row || !valid) throw unauthorized('Invalid email or password');
+  // Accounts without a password (created through Google, or disabled when Google proved ownership) cannot use
+  // password login. Same message and timing as a wrong password.
+  if (!row || !valid || Number(row.password_login_enabled) === 0) throw unauthorized('Invalid email or password');
   return publicUser(row);
 }
 

@@ -81,7 +81,7 @@ export async function exportData(req, res) {
 }
 
 export async function deleteAccount(req, res) {
-  await deleteAccountForUser(req.user.id, req.body.password);
+  await deleteAccountForUser(req.user.id, req.body.password, { confirm: req.body.confirm, sessionIssuedAt: req.user.issuedAt });
   res.clearCookie(AUTH_COOKIE, { path: '/' });
   res.status(204).end();
 }

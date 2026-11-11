@@ -16,6 +16,10 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const serverRoot = path.resolve(here, '..');
 const fixtures = path.join(serverRoot, 'test-fixtures');
 
+// Google Sign-In is enabled with TEST-ONLY settings; Google itself is replaced by a local test double below.
+process.env.GOOGLE_CLIENT_ID = 'test-only-client.apps.googleusercontent.com';
+process.env.GOOGLE_CLIENT_SECRET = 'test-only-client-secret-not-real';
+
 // Read the environment before any module loads it. Keep the opt-in local to this suite.
 const { env } = await import('../src/config/env.js');
 const allowed = process.env.FINDWISEO_TEST_DB === '1' && /_test$/.test(env.db.database) && !env.isProduction;
@@ -67,7 +71,7 @@ async function cleanupTestRows() {
   await query("DELETE FROM products WHERE slug LIKE 'test-only-%'");
   await query("DELETE FROM retailers WHERE slug LIKE 'test-only-%'");
   await query("DELETE FROM categories WHERE slug LIKE 'test-only-%'");
-  await query("DELETE FROM users WHERE email LIKE '%@integration-test.invalid'");
+  await query("DELETE FROM users WHERE email LIKE '%@integration-test.invalid' OR email LIKE '%@google-test.invalid'");
   await query("DELETE FROM import_runs WHERE source_name LIKE 'test-only-%' OR source_name LIKE 'TEST-ONLY-%'");
   await query("DELETE FROM affiliate_transactions WHERE campaign_name LIKE 'TEST ONLY%'");
   await query("DELETE FROM affiliate_campaigns WHERE name LIKE 'TEST ONLY%'");
@@ -923,4 +927,135 @@ test('readiness reports applied migrations and nothing pending', { skip }, async
   assert.equal(status.ready, true);
   assert.deepEqual(status.migrations.pending, []);
   assert.equal(status.migrations.applied, (await listMigrationFiles()).length);
+});
+
+// ---- Google Sign-In, end to end over HTTP with a test double for Google ----
+
+const { once: onceEvent } = await import('node:events');
+const cryptoMod = await import('node:crypto');
+const googleOauth = await import('../src/services/oauth/google.js');
+const { createApp } = await import('../src/app.js');
+
+const gKeys = cryptoMod.generateKeyPairSync('rsa', { modulusLength: 2048 });
+const gJwk = { ...gKeys.publicKey.export({ format: 'jwk' }), kid: 'test-kid', alg: 'RS256', use: 'sig' };
+let nextClaims = null;
+const signToken = (claims) => {
+  const enc = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  const input = `${enc({ alg: 'RS256', kid: 'test-kid' })}.${enc(claims)}`;
+  return `${input}.${cryptoMod.sign('RSA-SHA256', Buffer.from(input), gKeys.privateKey).toString('base64url')}`;
+};
+googleOauth.setGoogleFetchForTests(async (url, init = {}) => {
+  if (String(url) === googleOauth.GOOGLE_JWKS_URL) return new Response(JSON.stringify({ keys: [gJwk] }), { status: 200 });
+  if (String(url) === googleOauth.GOOGLE_TOKEN_URL) {
+    const form = new URLSearchParams(init.body);
+    if (form.get('code') !== 'test-only-auth-code-0001') return new Response(JSON.stringify({ error: 'invalid_grant' }), { status: 400 });
+    return new Response(JSON.stringify({ id_token: signToken(nextClaims), access_token: 'test-only' }), { status: 200 });
+  }
+  return new Response('', { status: 404 });
+});
+
+let gServer;
+let gBase;
+const startGoogleApp = async () => {
+  if (gServer) return;
+  gServer = createApp().listen(0, '127.0.0.1');
+  await onceEvent(gServer, 'listening');
+  gBase = `http://127.0.0.1:${gServer.address().port}`;
+};
+after(() => gServer && gServer.close());
+
+const setCookie = (res, name) => (res.headers.getSetCookie() || []).find((c) => c.startsWith(`${name}=`));
+
+// Runs the whole browser flow. Returns the final redirect, the session cookie (if any) and /api/auth/me.
+async function googleSignIn(claims, { returnTo = '/wishlist', code = 'test-only-auth-code-0001' } = {}) {
+  await startGoogleApp();
+  const start = await fetch(`${gBase}/api/auth/google?returnTo=${encodeURIComponent(returnTo)}`, { redirect: 'manual' });
+  const auth = new URL(start.headers.get('location'));
+  const stateCookie = setCookie(start, 'fw_oauth_google').split(';')[0];
+  nextClaims = { iss: 'https://accounts.google.com', aud: process.env.GOOGLE_CLIENT_ID, iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 600, nonce: auth.searchParams.get('nonce'), ...claims };
+  const cb = await fetch(`${gBase}/api/auth/google/callback?code=${code}&state=${encodeURIComponent(auth.searchParams.get('state'))}`, { redirect: 'manual', headers: { Cookie: stateCookie } });
+  const session = setCookie(cb, 'fw_session');
+  let me = null;
+  if (session) me = (await (await fetch(`${gBase}/api/auth/me`, { headers: { Cookie: session.split(';')[0] } })).json()).user;
+  return { status: cb.status, location: cb.headers.get('location'), session, me };
+}
+
+test('Google sign-up creates a confirmed account with no password and signs in with the existing session cookie', { skip }, async () => {
+  const r = await googleSignIn({ sub: 'g-sub-new-1', email: 'New.Person@google-test.invalid', email_verified: true, name: 'TEST ONLY New Person' });
+  assert.equal(r.status, 303);
+  assert.equal(r.location, '/wishlist');
+  assert.match(r.session, /HttpOnly/);
+  assert.match(r.session, /SameSite=Strict/, 'the session cookie keeps SameSite=Strict');
+  assert.equal(r.me.email, 'new.person@google-test.invalid');
+  assert.equal(r.me.emailVerified, true);
+  assert.equal(r.me.googleLinked, true);
+  assert.equal(r.me.hasPassword, false);
+  const [prefs] = await query('SELECT country FROM user_preferences WHERE user_id = ?', [r.me.id]);
+  assert.equal(prefs.country, 'IN');
+  await assert.rejects(authService.authenticateUser({ email: 'new.person@google-test.invalid', password: 'anything-at-all' }), /Invalid email or password/);
+});
+
+test('Google sign-in finds a returning user by Google id, even if their Google email changed', { skip }, async () => {
+  const first = await googleSignIn({ sub: 'g-sub-new-1', email: 'new.person@google-test.invalid', email_verified: true });
+  const changed = await googleSignIn({ sub: 'g-sub-new-1', email: 'renamed@google-test.invalid', email_verified: true });
+  assert.equal(changed.me.id, first.me.id, 'sub, not email, identifies the user');
+  const [{ n }] = await query("SELECT COUNT(*) AS n FROM users WHERE email LIKE '%@google-test.invalid'");
+  assert.equal(Number(n), 1, 'no duplicate account');
+});
+
+test('a confirmed password account is linked to Google and keeps its password', { skip }, async () => {
+  const local = await authService.registerUser({ email: 'linked@google-test.invalid', password: 'correct-horse-7', displayName: 'TEST ONLY Linked' });
+  await query('UPDATE users SET email_verified_at = NOW() WHERE id = ?', [local.id]);
+  const r = await googleSignIn({ sub: 'g-sub-linked', email: 'LINKED@google-test.invalid', email_verified: true });
+  assert.equal(r.me.id, local.id);
+  assert.equal(r.me.googleLinked, true);
+  assert.equal(r.me.hasPassword, true);
+  assert.ok(await authService.authenticateUser({ email: 'linked@google-test.invalid', password: 'correct-horse-7' }));
+});
+
+test('an UNCONFIRMED password account is linked, its password disabled and its sessions revoked (pre-hijacking)', { skip }, async () => {
+  const squatter = await authService.registerUser({ email: 'victim@google-test.invalid', password: 'attacker-pass-1', displayName: 'TEST ONLY Squatter' });
+  const versionBefore = await sessionStore.currentVersion(squatter.id);
+  const r = await googleSignIn({ sub: 'g-sub-victim', email: 'victim@google-test.invalid', email_verified: true });
+  assert.equal(r.me.id, squatter.id);
+  assert.equal(r.me.hasPassword, false);
+  assert.equal(r.me.emailVerified, true);
+  assert.equal(await sessionStore.currentVersion(squatter.id), versionBefore + 1, "the squatter's sessions no longer work");
+  await assert.rejects(authService.authenticateUser({ email: 'victim@google-test.invalid', password: 'attacker-pass-1' }), /Invalid email or password/);
+});
+
+test('an email Google has not verified is refused and no account is created', { skip }, async () => {
+  const r = await googleSignIn({ sub: 'g-sub-unverified', email: 'unverified@google-test.invalid', email_verified: false });
+  assert.equal(r.location, '/login?error=google_email_unverified');
+  assert.equal(r.session, undefined);
+  const [{ n }] = await query("SELECT COUNT(*) AS n FROM users WHERE email = 'unverified@google-test.invalid'");
+  assert.equal(Number(n), 0);
+});
+
+test('a second Google account can never take over an email already linked to another Google account', { skip }, async () => {
+  const r = await googleSignIn({ sub: 'g-sub-intruder', email: 'linked@google-test.invalid', email_verified: true });
+  assert.equal(r.location, '/login?error=google_conflict');
+  assert.equal(r.session, undefined);
+  const [row] = await query("SELECT google_sub FROM users WHERE email = 'linked@google-test.invalid'");
+  assert.equal(row.google_sub, 'g-sub-linked');
+});
+
+test('a failed code exchange signs nobody in', { skip }, async () => {
+  const r = await googleSignIn({ sub: 'g-sub-x', email: 'x@google-test.invalid', email_verified: true }, { code: 'test-only-wrong-code-9' });
+  assert.equal(r.location, '/login?error=google_failed');
+  assert.equal(r.session, undefined);
+});
+
+test('a Google-only account is deleted by typing DELETE within 15 minutes of signing in', { skip }, async () => {
+  const r = await googleSignIn({ sub: 'g-sub-delete', email: 'delete-me@google-test.invalid', email_verified: true });
+  const sessionCookie = r.session.split(';')[0];
+  const { csrfToken } = await (await fetch(`${gBase}/api/csrf`)).json();
+  const del = (body) => fetch(`${gBase}/api/account`, {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken, Cookie: `${sessionCookie}; fw_csrf=${csrfToken}` },
+    body: JSON.stringify(body),
+  });
+  assert.equal((await del({ confirm: 'delete' })).status, 400, 'exact word required');
+  assert.equal((await del({ confirm: 'DELETE' })).status, 204);
+  assert.equal(await authService.getUserById(r.me.id), null);
 });
