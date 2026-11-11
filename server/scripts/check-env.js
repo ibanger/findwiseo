@@ -10,7 +10,7 @@ const results = [];
 const report = (status, label, detail = '') => results.push({ status, label, detail });
 
 // Settings that hold secrets are reported as set/missing only.
-const SECRET_SETTINGS = ['DB_PASSWORD', 'JWT_SECRET', 'CUELINKS_API_KEY', 'AI_API_KEY'];
+const SECRET_SETTINGS = ['DB_PASSWORD', 'JWT_SECRET', 'CUELINKS_API_KEY', 'CUELINKS_WEBHOOK_SECRET', 'AI_API_KEY'];
 const PLAIN_SETTINGS = ['NODE_ENV', 'PORT', 'CLIENT_ORIGIN', 'DB_HOST', 'DB_PORT', 'DB_USER', 'DB_NAME', 'DEFAULT_CURRENCY', 'DEFAULT_COUNTRY', 'OFFER_MAX_AGE_HOURS', 'CUELINKS_CHANNEL_ID'];
 
 async function main() {
@@ -33,7 +33,9 @@ async function main() {
   report('ok', 'Market', `${env.market.currency} / ${env.market.country}`);
   report('ok', 'Session lifetime', `${env.auth.sessionTtlSeconds} seconds`);
   report('ok', 'Offer freshness window', `${env.catalogue.offerMaxAgeHours} hours`);
-  report(env.cuelinks.apiKey && env.cuelinks.channelId ? 'ok' : 'info', 'Cuelinks', env.cuelinks.apiKey && env.cuelinks.channelId ? 'credentials present' : 'not configured (plain retailer links are used)');
+  report(env.cuelinks.apiKey ? 'ok' : 'info', 'Cuelinks', env.cuelinks.apiKey
+    ? `API key present; channel ${env.cuelinks.channelId ?? 'default'}; postbacks ${env.cuelinks.webhookSecret ? 'enabled' : 'disabled'} (run: npm run cuelinks -- ping)`
+    : 'not configured (plain retailer links are used)');
   report(env.ai.apiKey ? 'ok' : 'info', 'AI assistant', env.ai.apiKey ? 'key present' : 'not configured (assistant returns 501)');
 
   const { pool } = await import('../src/db/pool.js');

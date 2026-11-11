@@ -32,6 +32,9 @@ const clickService = await import('../src/services/clickService.js');
 const { parseFeedConfig, prepareFeed } = await import('../src/feeds/feedConfig.js');
 const { syncFeed } = await import('../src/feeds/syncFeed.js');
 const { env: appEnv } = await import('../src/config/env.js');
+const { registerAdapter } = await import('../src/services/retailerIntegrations/index.js');
+const cuelinksSync = await import('../src/services/affiliate/cuelinksSync.js');
+const userData = await import('../src/services/userDataService.js');
 
 const readFixture = (name) => {
   const { rows, errors } = validateCatalogueRecords(csvToRecords(fs.readFileSync(path.join(fixtures, name), 'utf8')));
@@ -59,6 +62,9 @@ async function cleanupTestRows() {
   await query("DELETE FROM categories WHERE slug LIKE 'test-only-%'");
   await query("DELETE FROM users WHERE email LIKE '%@integration-test.invalid'");
   await query("DELETE FROM import_runs WHERE source_name LIKE 'test-only-%' OR source_name LIKE 'TEST-ONLY-%'");
+  await query("DELETE FROM affiliate_transactions WHERE campaign_name LIKE 'TEST ONLY%'");
+  await query("DELETE FROM affiliate_campaigns WHERE name LIKE 'TEST ONLY%'");
+  await query("DELETE FROM integration_state WHERE name LIKE 'cuelinks.%'");
 }
 
 before(async () => {
@@ -428,4 +434,140 @@ test('the import CLI refuses test fixtures unless the opt-in and _test database 
   });
   assert.equal(withOptIn.status, 0, withOptIn.stderr);
   assert.match(withOptIn.stdout, /Dry run/);
+});
+
+// ---- Phase 3: Cuelinks click tracking, campaigns, offers, transactions and postbacks ----
+// The Cuelinks API is replaced by a test double that returns the documented response shapes with TEST-ONLY values.
+// These tests run last because they register an affiliate adapter for a test-only retailer.
+
+let trackedClickId = null;
+
+test('an affiliate click stores its sub ID, network and campaign, and returns the tracking URL', { skip }, async () => {
+  registerAdapter('test-only-shop-one', {
+    name: 'cuelinks',
+    isConfigured: () => true,
+    buildAffiliateUrl: async (url, ctx) => ({
+      url: `https://linksredirect.test-only.invalid/?subid=${ctx.subId}&url=${encodeURIComponent(url)}`,
+      affiliated: true,
+      network: 'cuelinks',
+      campaignId: 9001,
+    }),
+  });
+  const [offer] = await query(
+    `SELECT o.id FROM product_offers o JOIN products p ON p.id = o.product_id JOIN retailers r ON r.id = o.retailer_id
+     WHERE p.slug = 'test-only-phone-a' AND r.slug = 'test-only-shop-one' LIMIT 1`,
+  );
+  const url = await clickService.recordOfferClick({ offerId: offer.id, userId: null, ip: '203.0.113.9', userAgent: 'test' });
+  const [click] = await query('SELECT id, network, affiliated, network_campaign_id, sub_id FROM affiliate_clicks ORDER BY id DESC LIMIT 1');
+  trackedClickId = Number(click.id);
+  assert.equal(url, `https://linksredirect.test-only.invalid/?subid=fw${trackedClickId}&url=${encodeURIComponent('https://test-only-shop-one.invalid/p/a')}`);
+  assert.equal(click.network, 'cuelinks');
+  assert.equal(Number(click.affiliated), 1);
+  assert.equal(Number(click.network_campaign_id), 9001);
+  assert.equal(click.sub_id, `fw${trackedClickId}`);
+});
+
+const testCampaigns = [
+  { id: 9001, name: 'TEST ONLY Shop One Campaign', url: 'https://test-only-shop-one.invalid/', domain: 'test-only-shop-one.invalid', campaign_type: 'CPS', access_status: 'approved', payout_type: 'percentage', payout: '5', payout_currency: 'INR', deeplink_allowed: true, sub_ids_allowed: true, cookie_duration: '30 days', updated_at: '2026-11-01T00:00:00Z' },
+  { id: 9002, name: 'TEST ONLY New Merchant', url: 'https://test-only-cl-merchant.invalid/', domain: 'test-only-cl-merchant.invalid', campaign_type: 'CPS', access_status: 'open', deeplink_allowed: true, sub_ids_allowed: true, updated_at: '2026-11-01T00:00:00Z' },
+];
+const testOffers = [
+  { id: 501, title: 'TEST ONLY 10% off accessories', description: 'TEST ONLY offer text', coupon_code: 'TESTONLY10', offer_type: 'coupon', campaign_id: 9001, tracking_url: 'https://clnk.test-only.invalid/?cid=1&url=x', start_date: '2026-11-01', end_date: '2099-12-31' },
+  { id: 502, title: 'TEST ONLY deal', description: null, coupon_code: null, offer_type: 'deal', campaign_id: 9002, tracking_url: 'https://clnk.test-only.invalid/?cid=1&url=y', start_date: '2026-11-01', end_date: '2099-12-31' },
+  { id: 503, title: 'TEST ONLY unknown merchant', offer_type: 'deal', campaign_id: 123456, tracking_url: 'https://clnk.test-only.invalid/z', start_date: '2026-11-01', end_date: '2099-12-31' },
+];
+const fakeClient = (overrides = {}) => ({
+  listCampaigns: async () => testCampaigns,
+  listOffers: async () => testOffers,
+  listTransactions: async () => [],
+  ...overrides,
+});
+
+test('campaign sync stores campaigns and links them to retailers by domain', { skip }, async () => {
+  const counts = await cuelinksSync.syncCampaigns({ client: fakeClient(), country: 'IN' });
+  assert.deepEqual(counts, { received: 2, upserted: 2, matchedToRetailer: 1, skipped: 0 });
+  const rows = await query("SELECT c.external_id, c.access_status, r.slug FROM affiliate_campaigns c LEFT JOIN retailers r ON r.id = c.retailer_id WHERE c.name LIKE 'TEST ONLY%' ORDER BY c.external_id");
+  assert.equal(rows[0].slug, 'test-only-shop-one');
+  assert.equal(rows[0].access_status, 'approved');
+  assert.equal(rows[1].slug, null);
+  // A second sync updates in place.
+  await cuelinksSync.syncCampaigns({ client: fakeClient(), country: 'IN' });
+  const [{ n }] = await query("SELECT COUNT(*) AS n FROM affiliate_campaigns WHERE name LIKE 'TEST ONLY%'");
+  assert.equal(Number(n), 2);
+});
+
+test('offer sync fills the Deals page from Cuelinks offers and switches off offers no longer listed', { skip }, async () => {
+  const counts = await cuelinksSync.syncOffers({ client: fakeClient() });
+  assert.equal(counts.upserted, 2);
+  assert.equal(counts.skippedUnknownCampaign, 1, 'an offer for an unknown campaign is not shown');
+
+  let deals = (await userData.listActiveCoupons()).filter((c) => c.description.startsWith('TEST ONLY'));
+  assert.equal(deals.length, 2);
+  const coupon = deals.find((c) => c.code === 'TESTONLY10');
+  assert.equal(coupon.retailer.slug, 'test-only-shop-one');
+  assert.equal(coupon.trackingUrl, 'https://clnk.test-only.invalid/?cid=1&url=x');
+  assert.equal(coupon.offerType, 'coupon');
+  const deal = deals.find((c) => c.offerType === 'deal');
+  assert.equal(deal.retailer.slug, 'test-only-cl-merchant-invalid', 'a retailer is created from the campaign itself');
+
+  const again = await cuelinksSync.syncOffers({ client: fakeClient({ listOffers: async () => [testOffers[0]] }) });
+  assert.equal(again.deactivated, 1);
+  deals = (await userData.listActiveCoupons()).filter((c) => c.description.startsWith('TEST ONLY'));
+  assert.deepEqual(deals.map((c) => c.code), ['TESTONLY10']);
+
+  const empty = await cuelinksSync.syncOffers({ client: fakeClient({ listOffers: async () => [] }) });
+  assert.equal(empty.deactivated, 0, 'an empty listing never switches every offer off');
+  assert.ok(empty.deactivationSkipped);
+});
+
+test('transaction sync matches sales to clicks through the sub ID and is idempotent', { skip }, async () => {
+  const transactions = [
+    { id: 70001, campaign_id: 9001, campaign_name: 'TEST ONLY Shop One Campaign', campaign_type: 'CPS', transaction_date: '2026-11-10', status: 'pending', sale_amount: '1250', currency: 'INR', user_commission: '62.5', sub_id: `fw${trackedClickId}`, created_at: '2026-11-10T10:00:00Z', updated_at: '2026-11-10T10:00:00Z' },
+    { id: 70002, campaign_id: 9001, campaign_name: 'TEST ONLY Shop One Campaign', transaction_date: '2026-11-10', status: 'validated', sale_amount: '999.99', currency: 'INR', user_commission: '20', sub_id: 'someone-else', created_at: '2026-11-10T11:00:00Z', updated_at: '2026-11-11T09:30:00Z' },
+  ];
+  let received;
+  const client = fakeClient({ listTransactions: async (params) => { received = params; return transactions; } });
+  const counts = await cuelinksSync.syncTransactions({ client });
+  assert.deepEqual(counts, { received: 2, upserted: 2, matchedToClick: 1, skipped: 0 });
+  assert.equal(received.updated_since, undefined, 'first run uses the API default window');
+
+  const [t] = await query('SELECT status, sale_amount_cents, commission_cents, click_id, received_via FROM affiliate_transactions WHERE external_id = 70001');
+  assert.equal(t.status, 'pending');
+  assert.equal(Number(t.sale_amount_cents), 125000);
+  assert.equal(Number(t.commission_cents), 6250);
+  assert.equal(Number(t.click_id), trackedClickId);
+  assert.equal(t.received_via, 'api');
+
+  await cuelinksSync.syncTransactions({ client });
+  assert.equal(received.updated_since, '2026-11-11T09:30:00.000Z', 'the next run continues from the newest updated_at');
+  const [{ n }] = await query("SELECT COUNT(*) AS n FROM affiliate_transactions WHERE campaign_name LIKE 'TEST ONLY%'");
+  assert.equal(Number(n), 2);
+});
+
+test('a postback adds a new transaction but never overwrites a newer API record', { skip }, async () => {
+  const stale = await cuelinksSync.recordTransactionPostback({ transaction_id: '70001', status: 'rejected', campaign_name: 'TEST ONLY Shop One Campaign', aff_sub: `fw${trackedClickId}` });
+  assert.equal(stale.ok, true);
+  const [kept] = await query('SELECT status FROM affiliate_transactions WHERE external_id = 70001');
+  assert.equal(kept.status, 'pending', 'postback order is not guaranteed; the API record stands until the next API sync');
+
+  const fresh = await cuelinksSync.recordTransactionPostback({ transaction_id: '70003', status: 'pending', campaign_id: '9001', campaign_name: 'TEST ONLY Shop One Campaign', sale_amount: '500.5', user_commission: '25', currency: 'INR', aff_sub: `fw${trackedClickId}`, transaction_date: '2026-11-11' });
+  assert.equal(fresh.clickId, trackedClickId);
+  const [row] = await query('SELECT status, sale_amount_cents, received_via FROM affiliate_transactions WHERE external_id = 70003');
+  assert.equal(row.received_via, 'postback');
+  assert.equal(Number(row.sale_amount_cents), 50050);
+
+  const later = await cuelinksSync.recordTransactionPostback({ transaction_id: '70003', status: 'validated' });
+  assert.equal(later.ok, true);
+  const [updated] = await query('SELECT status FROM affiliate_transactions WHERE external_id = 70003');
+  assert.equal(updated.status, 'validated', 'postbacks update records that came from postbacks');
+
+  assert.equal((await cuelinksSync.recordTransactionPostback({ transaction_id: '1', status: 'approved' })).ok, false);
+});
+
+test('the affiliate report summarises clicks and transactions from the database', { skip }, async () => {
+  const report = await cuelinksSync.affiliateReport({ days: 3650 });
+  assert.ok(report.clicks.total >= 2);
+  assert.ok(report.clicks.affiliated >= 1);
+  const pending = report.transactions.find((t) => t.status === 'pending' && t.currency === 'INR');
+  assert.ok(pending && pending.matchedToClick >= 1);
 });

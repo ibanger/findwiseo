@@ -1,17 +1,24 @@
 # Verification
 
-## Current status (Phase 1, local machine, 2026-11-11)
+## Current status (Phases 1–3, local machine, 2026-11-11)
 
-Run on macOS (arm64), Node 26.13, npm 11.20, with dependencies installed from the committed lockfiles.
+Run on macOS (arm64), Node 26.13, npm 11.20, with dependencies installed from the committed lockfiles. MySQL checks ran against a **throwaway MySQL 8.4.13 instance** started only for testing (127.0.0.1:3307, its own data folder, `--no-defaults`), not against the main local MySQL service.
 
 | Check | Command | Result |
 |---|---|---|
-| Server unit and HTTP tests | `cd server && npm test` | 95 tests: 95 pass, 0 fail, 0 skipped |
-| Client tests | `cd client && npm test` | 13 tests: 13 pass, 0 fail, 0 skipped |
-| Client production build | `cd client && npm run build` | exit 0, 61 modules, JS 215 KB (66 KB gzip) |
-| Environment check | `cd server && npm run check:env` | runs; reports the database login as failing because `server/.env` does not exist yet |
-| MySQL integration suite | `npm run test:db` | **not run locally**: the `findwiseo_test` database is not created yet (waiting for the MySQL root password). The CI workflow runs it against a disposable MySQL 8.4 container. |
-| Migration `001_init.sql` | `npm run migrate` | **not run** on any local database. Requires approval of the SQL first. |
+| Server unit and HTTP tests | `cd server && npm test` | 125 tests: 125 pass, 0 fail, 0 skipped |
+| Client tests | `cd client && npm test` | 17 tests: 17 pass, 0 fail, 0 skipped |
+| Client production build | `cd client && npm run build` | exit 0, JS 224 KB (69 KB gzip) |
+| MySQL integration suite | `npm run test:db` (throwaway MySQL 8.4.13, `findwiseo_test`) | 28 tests: 28 pass, 0 fail, 0 skipped |
+| Migrations 001–003 | `npm run migrate`, then `npm run migrate:status` (throwaway MySQL) | all three applied, none pending |
+| Environment check | `npm run check:env` (throwaway MySQL) | all required checks passed |
+| End-to-end API (real server process, TEST-ONLY fixtures) | curl script | health, register, me, logout, login (wrong password 401), CSRF refusal 403, search with filters, invalid currency 400, product, price history, compare, categories, brands, wishlist, alerts, preferences, outbound click, deals, assistant 501, postback 404 when disabled: all as expected |
+| CI (GitHub Actions) | push of `phase-1/foundation` | Node 22 and 24 unit and build jobs, and MySQL 8.4 integration (17/17 at that commit): all green |
+
+Not verified yet:
+- live Cuelinks calls: no API key is configured
+- the main local MySQL database: the root password is not set yet
+- browser walk-through of the pages
 
 The sections below record the earlier sandbox round and are kept for history.
 

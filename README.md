@@ -48,14 +48,14 @@ Production build: `cd client && SITE_URL=https://your-confirmed-domain.example n
 
 ## Status
 
-**Not yet verified end to end.** Unit, HTTP and build checks pass locally. The database migration, the CSV write path against MySQL, and browser checks have **not** been run yet.
+**Verified locally, with exceptions.** Unit, HTTP, MySQL integration, build and end-to-end API checks pass (details in `docs/VERIFICATION.md`). Live Cuelinks calls and a browser walk-through have **not** been run yet.
 
 | Suite | Defined | Passed | Failed | Skipped |
 |---|---|---|---|---|
-| Server (unit + HTTP) | 95 | 95 | 0 | 0 |
-| Client | 13 | 13 | 0 | 0 |
+| Server (unit + HTTP) | 125 | 125 | 0 | 0 |
+| Client | 17 | 17 | 0 | 0 |
+| MySQL integration (`npm run test:db`, MySQL 8.4) | 28 | 28 | 0 | 0 |
 | Client production build | | exit 0 | | |
-| MySQL integration (`npm run test:db`) | | not run locally | | |
 
 CI (`.github/workflows/ci.yml`) runs all of the above on Node 22 and 24, plus the MySQL integration suite against a disposable MySQL 8.4 container. Check your environment with `cd server && npm run check:env`.
 
@@ -63,10 +63,10 @@ Full command sequence and expected output: `docs/VERIFICATION.md`.
 
 ## Not connected, by design
 
-- **Cuelinks affiliate links:** the adapter seam exists. Clicks go to the plain retailer URL.
+- **Cuelinks affiliate links:** implemented (`docs/CUELINKS.md`). Active once `CUELINKS_API_KEY` is set; until then clicks go to the plain retailer URL.
 - **AI shopping assistant:** the endpoint returns 501 until a provider is registered. It answers only from database data.
 - **Email:** messages are queued, not sent.
-- **Product data:** nothing is seeded. Load authorised data with the CSV importer.
+- **Product data:** nothing is seeded. Load authorised data with the CSV importer or authorised feeds (`npm run sync:feeds`).
 
 ## Legal drafts
 

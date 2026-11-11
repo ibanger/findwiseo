@@ -125,7 +125,7 @@ export async function updatePreferences(userId, changes) {
 
 export async function listActiveCoupons(limit = 100) {
   const rows = await query(
-    `SELECT c.id, c.code, c.description, c.discount_text, c.expires_at,
+    `SELECT c.id, c.code, c.description, c.discount_text, c.expires_at, c.offer_type, c.tracking_url, c.source,
             r.name AS retailer_name, r.slug AS retailer_slug, r.website_url
      FROM coupons c
      JOIN retailers r ON r.id = c.retailer_id
@@ -142,6 +142,10 @@ export async function listActiveCoupons(limit = 100) {
     description: row.description,
     discountText: row.discount_text,
     expiresAt: row.expires_at,
+    offerType: row.offer_type ?? null,
+    // Affiliate link supplied by the network for this offer (https only, checked at sync time).
+    trackingUrl: row.tracking_url ?? null,
+    source: row.source ?? null,
     retailer: { name: row.retailer_name, slug: row.retailer_slug, websiteUrl: row.website_url },
   }));
 }

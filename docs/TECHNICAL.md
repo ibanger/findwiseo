@@ -68,14 +68,14 @@ Rate-limit counters are held in memory, so they apply per server process. A mult
 | POST | `/api/auth/logout` | no | Clear session cookie |
 | GET | `/api/auth/me` | optional | Current user or null |
 | PATCH | `/api/auth/profile` | yes | Change display name |
-| GET | `/api/products/search` | no | Search with filters, sort, pagination |
+| GET | `/api/products/search` | no | Search: `q`, `category`, `brand`, `minPrice`, `maxPrice`, `currency`, `inStock`, `sort`, pagination |
 | GET | `/api/products/compare?ids=` | no | Compare 2 to 4 products |
 | GET | `/api/products/:slug` | no | Product with offers and specs |
 | GET | `/api/products/:slug/price-history` | no | Recorded price points, up to 365 days |
 | GET | `/api/categories` | no | Categories with product counts |
 | GET | `/api/brands` | no | Brands with product counts |
 | GET | `/api/deals` | no | Active, unexpired coupons |
-| GET | `/api/offers/:offerId/out` | optional | Record click, return retailer URL |
+| GET | `/api/offers/:offerId/out` | optional | Record click, convert to a Cuelinks link with sub ID `fw<clickId>` when affiliated, else return the retailer URL |
 | GET / POST | `/api/wishlist` | yes | List or add |
 | DELETE | `/api/wishlist/:id` | yes | Remove by product id |
 | GET / POST | `/api/alerts` | yes | List or create price alert |
@@ -84,6 +84,7 @@ Rate-limit counters are held in memory, so they apply per server process. A mult
 | GET | `/api/assistant/status` | no | Whether an AI provider is connected |
 | POST | `/api/assistant/query` | no | 501 until a provider is connected |
 | POST | `/api/contact` | no | Queue a contact message |
+| POST / GET | `/api/webhooks/cuelinks/transactions` | shared secret | Cuelinks transaction postback (404 until `CUELINKS_WEBHOOK_SECRET` is set; CSRF-exempt) |
 
 ## Data rules
 

@@ -1,4 +1,5 @@
-import { Router } from 'express';
+import express, { Router } from 'express';
+import * as affiliate from '../controllers/affiliateController.js';
 import * as auth from '../controllers/authController.js';
 import * as products from '../controllers/productController.js';
 import * as user from '../controllers/userController.js';
@@ -41,6 +42,11 @@ router.get('/deals', wrap(user.coupons));
 
 // Outbound click tracking (records the click, returns the URL to open)
 router.get('/offers/:offerId/out', validate(s.offerIdParam, 'params'), wrap(user.outboundClick));
+
+// Affiliate network postbacks (server to server; shared-secret auth; CSRF-exempt by path)
+const postbackBody = express.urlencoded({ extended: false, limit: '10kb' });
+router.post('/webhooks/cuelinks/transactions', postbackBody, wrap(affiliate.cuelinksTransactionPostback));
+router.get('/webhooks/cuelinks/transactions', wrap(affiliate.cuelinksTransactionPostback));
 
 // Authenticated user data
 router.get('/wishlist', requireAuth, wrap(user.wishlist));
