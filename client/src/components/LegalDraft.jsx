@@ -5,7 +5,7 @@ export default function LegalDraft({ title, children }) {
       <div className="container narrow prose">
         <p className="eyebrow">Legal</p>
         <h1>{title}</h1>
-        <div className="card" role="note" style={{ marginBottom: '1.5rem', borderColor: '#111' }}>
+        <div className="card legal-note" role="note" style={{ marginBottom: '1.5rem' }}>
           <strong>Draft pending legal review.</strong>
           <p style={{ margin: '0.4rem 0 0' }}>
             This text is a working draft from BLACKORIGINX PRIVATE LIMITED. It has not been reviewed by counsel and must not be
@@ -20,5 +20,5 @@ export default function LegalDraft({ title, children }) {
 
 // Placeholders are visibly marked so they cannot be published by accident.
 export function Placeholder({ children }) {
-  return <mark style={{ background: '#111', color: '#fff', padding: '0 0.25rem', borderRadius: 4 }}>[{children}]</mark>;
+  return <mark className="placeholder-mark">[{children}]</mark>;
 }

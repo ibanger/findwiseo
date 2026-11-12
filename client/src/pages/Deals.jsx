@@ -39,10 +39,13 @@ export default function Deals() {
           <div className="grid">
             {coupons.map((c) => (
               <article key={c.id} className="card">
-                <span className="badge">{c.retailer.name}</span>
-                <h3>{c.discountText || c.description}</h3>
+                <div className="row" style={{ gap: '0.4rem' }}>
+                  <span className="badge badge--offer">{c.offerType === 'coupon' ? 'Coupon' : 'Deal'}</span>
+                  <span className="badge">{c.retailer.name}</span>
+                </div>
+                <h3>{c.discountText ? <span className="offer-text">{c.discountText}</span> : c.description}</h3>
                 <p>{c.description}</p>
-                {c.expiresAt ? <p className="muted" style={{ fontSize: '0.85rem' }}>Expires {new Date(c.expiresAt).toLocaleDateString()}</p> : null}
+                {c.expiresAt ? <p className="offer-text" style={{ fontSize: '0.85rem' }}>Expires {new Date(c.expiresAt).toLocaleDateString()}</p> : null}
                 <div className="row" style={{ marginTop: 'auto' }}>
                   {c.code ? (
                     <button className="btn btn--ghost btn--small" onClick={() => copy(c.code)}>
