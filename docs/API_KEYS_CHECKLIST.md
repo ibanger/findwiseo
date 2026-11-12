@@ -1,220 +1,152 @@
 # API keys and environment credentials checklist
 
-This checklist was built from the variables the code actually reads (`server/src/config/env.js`, scripts, deploy files), checked on 2026-11-12.
+This checklist matches the code on branch `phase-8/google-signin`: every variable read by `server/src/config/env.js` and the scripts, checked on 2026-11-12. Email provider: **Resend**.
 
-**Rules**
-- Secrets go only in `server/.env` (local) or `/srv/findwiseo/shared/server.env` (production, mode 600).
-- `.env` files are git-ignored. Never paste secrets into chat, issues, commits or screenshots.
-- Use **different** secrets for development and production.
-- Check your setup without revealing values: `cd server && npm run check:env` prints "set" or "not set" only.
+## Rules
 
-Legend: **Secret** = treat as a password. **Setting** = ordinary configuration, safe to share.
+- **Where values go.** Locally: `server/.env` (already created; mode 600, git-ignored). Production: `/srv/findwiseo/shared/server.env`.
+- **Never** paste a secret into a chat, issue, commit, screenshot or document. Type it straight into the file in your editor.
+- **Separate secrets** for development and production.
+- **Checking without revealing anything:** `cd server && npm run check:env` reports each value as "set" or "not set". `npm run check:mail` and `npm run cuelinks -- ping` test a service without printing its key.
+- **Shared in chat?** Replace any secret that has ever appeared in a chat or document before relying on it.
+
+## Status
+
+| Area | State |
+|---|---|
+| MySQL: `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_NAME`, `DB_PASSWORD` | ✅ Set, connection verified, migrations 001–008 applied |
+| JWT_SECRET | ⬜ Not set yet (development falls back to a built-in development key; production refuses to start without one) |
+| Resend email | ⬜ Domain verification and API key needed |
+| Google Sign-In | ⬜ Client ID and a newly reset secret needed |
+| Gemini | ⬜ New API key needed (optional feature) |
+| Cuelinks | ⬜ New API key needed (affiliate links) |
 
 ---
 
-## A. Credentials (secrets) you must obtain
+## Part 1: Credentials you obtain from a dashboard
 
-### A1. `GEMINI_API_KEY`: Google Gemini (AI shopping assistant)
-| | |
-|---|---|
-| Purpose | Lets the server call Gemini `generateContent` for assistant answers. Never sent to the browser. |
-| Mandatory | Optional. Without it the assistant returns 501 and the rest of the site works. |
-| Where | Google AI Studio → "Get API key" |
-| URL | https://aistudio.google.com/apikey · docs: https://aistudio.google.com/docs/api-key |
-| Cost | Free tier available. On the free tier Google may use prompts to improve its products, and EEA, UK and Swiss users require the paid tier (docs/AI_ASSISTANT.md). |
-| For launch | Only if the assistant is part of launch |
-| Format | `GEMINI_API_KEY=<key exactly as shown in AI Studio>` (one line, no quotes, no spaces) |
-| Related settings | `GEMINI_MODEL=gemini-3.5-flash-lite` · `ASSISTANT_DAILY_LIMIT=200` · `GEMINI_TIMEOUT_MS=20000` · `GEMINI_MAX_OUTPUT_TOKENS=1024` |
-| Obsolete | `AI_API_KEY`: the old name, still read as a fallback. Do not set both; use `GEMINI_API_KEY`. |
+### 1. Resend: email (required for launch)
+Sends address-confirmation, password-reset, price-alert and contact-form emails, over SMTP.
 
-### A2. `CUELINKS_API_KEY`: Cuelinks Publisher API v3 (affiliate links, deals, sales)
-| | |
-|---|---|
-| Purpose | Converts retailer links into tracked affiliate links, and syncs campaigns, coupons and transactions. Sent only in the `Authorization: Token` header from the server. |
-| Mandatory | Optional. Without it, offer clicks go straight to the retailer and the Deals page has no Cuelinks offers. |
-| Where | Cuelinks publisher dashboard → API keys (developer console) |
-| URL | https://www.cuelinks.com (publisher login) · docs: https://developers.cuelinks.com/docs/authentication |
-| Required scopes | `write:links`, `read:campaigns`, `read:offers`, `read:transactions`. A legacy key with no scopes has full access. Check with `npm run cuelinks -- ping`. |
-| Cost | Free for publishers (Cuelinks pays commission) |
-| For launch | Yes, if affiliate revenue is expected at launch |
-| Format | `CUELINKS_API_KEY=<key exactly as shown>` |
-
-### A3. `CUELINKS_WEBHOOK_SECRET`: Cuelinks postback shared secret
-| | |
-|---|---|
-| Purpose | Authenticates near-real-time sale updates sent by Cuelinks to `POST /api/webhooks/cuelinks/transactions`. The endpoint is disabled (404) while this is empty. |
-| Mandatory | Optional. Hourly API sync works without it. |
-| Where | **You create it** (`openssl rand -base64 32`, run in your own terminal), then enter the same value as the constant parameter `secret` in Cuelinks dashboard → Global Postback |
-| URL | Setup steps: docs/CUELINKS.md |
-| Cost | Free |
-| For launch | No |
-| Format | `CUELINKS_WEBHOOK_SECRET=<24 or more random characters>`. Fewer than 24 characters stops startup. |
-
-### A4. `SMTP_PASSWORD` (plus SMTP settings): email delivery
-| | |
-|---|---|
-| Purpose | Sends confirmation, password-reset, price-alert and contact emails |
-| Mandatory | Required in production (`MAIL_TRANSPORT=smtp`), unless you deliberately set `MAIL_TRANSPORT=disabled` and keep emails queued |
-| Where (Resend, your choice) | Resend dashboard → API Keys. For Resend SMTP, **the API key is the password**. |
-| URL | https://resend.com · SMTP docs: https://resend.com/docs/send-with-supabase-smtp · pricing: https://resend.com/pricing |
-| Cost | Free plan: 100 emails/day, 3,000/month (pricing page, checked 2026-11-12) |
-| For launch | Yes. Without email there are no confirmations, password resets or alerts. |
-| Format | See section B4 for the full block |
-
-**Sender address:** Resend sends through a domain **you have verified** in Resend (SPF and DKIM DNS records). A `@gmail.com` address cannot be verified by you, so use an address on your own domain, such as `alerts@<your-domain>`.
-
-### A5. `DB_PASSWORD`: MySQL application user
-| | |
-|---|---|
-| Purpose | The password of the database user the server connects as |
-| Mandatory | Required in production (startup refuses an empty one). Optional locally only if the local user has no password. |
-| Where | **You create it** when creating the MySQL user (`openssl rand -base64 32`) |
-| Cost | Free |
-| For launch | Yes |
-| Format | `DB_PASSWORD=<password>`. Avoid `#` and spaces, or wrap the value in double quotes. |
-
-### A6. `JWT_SECRET`: session signing key
-| | |
-|---|---|
-| Purpose | Signs login sessions. Also derives the keys for click-IP hashing and unsubscribe links. |
-| Mandatory | Required in production: at least 32 characters, and not the example value |
-| Where | **You create it**: `openssl rand -base64 48` in your own terminal |
-| Cost | Free |
-| For launch | Yes |
-| Format | `JWT_SECRET=<48+ random characters>`. Changing it later signs everyone out and invalidates sent unsubscribe links. |
-
-### A7. `SMTP_USER`: SMTP login name
-For Resend this is the literal word `resend` (not secret). Other providers give their own user name.
-
-### A8. Product feed tokens (per approved feed, when you have one)
-| | |
-|---|---|
-| Purpose | Access tokens inside authorised product-feed URLs (`server/feeds.config.json`) |
-| Mandatory | Only for feeds that need one |
-| Where | The retailer's or network's feed settings, after they approve you |
-| Format | A variable name **you choose**, referenced in the feed URL as `${NAME}`. Example: in `feeds.config.json` use `"url": "https://feeds.example/x.csv?token=${EXAMPLE_FEED_TOKEN}"`, and in `.env` set `EXAMPLE_FEED_TOKEN=<token>`. The resolved URL is never logged. |
-| Status | **None yet.** No retailer or network feed has been approved. |
-
-### A9. Backup database credentials (production server only)
-Not environment variables. They are MySQL option files read by `deploy/backup/*.sh`:
-- `/srv/findwiseo/shared/backup.my.cnf` (backup user)
-- `/srv/findwiseo/shared/restore.my.cnf`
-
-Both mode 600, format `[client]` / `user=` / `password=` / `host=127.0.0.1`. See docs/DEPLOYMENT.md.
-
-### Services that need NO credential
-| Service | Why |
-|---|---|
-| ECB exchange rates (`npm run jobs -- rates`) | Public file, no key (https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml) |
-| Uptime monitoring | Uses the public `/api/health` URL. The monitor's own account is outside the app; no variable. |
-| HTTPS certificates | Caddy or certbot obtain them from Let's Encrypt automatically; no key in the app |
-| Google Fonts | Public |
-
----
-
-## B. Settings (not secret), with exact values
-
-### B1. Server and site
-| Variable | Local value | Production value | Notes |
-|---|---|---|---|
-| `NODE_ENV` | `development` | `production` | Production turns on every safety check |
-| `PORT` | `4000` | `4000` | |
-| `CLIENT_ORIGIN` | `http://localhost:5173` | `https://<your-domain>` | Must be https in production |
-| `APP_URL` | `http://localhost:5173` | `https://<your-domain>` | Used in email links; must be https in production |
-| `CLIENT_DIST_DIR` | empty | `/srv/findwiseo/current/client/dist` | Node serves the built site (one origin) |
-| `TRUST_PROXY` | `1` | `1` (Caddy/nginx) or `2` (CDN + proxy) | |
-| `LOG_REQUESTS` | `false` | `true` | |
-| `COOKIE_SECURE` | `false` | (forced on in production) | |
-| `JWT_EXPIRES_IN` | `2h` | `2h` | Number + `s`, `m`, `h` or `d` |
-
-### B2. Market
-`DEFAULT_CURRENCY=INR` · `DEFAULT_COUNTRY=IN` · `OFFER_MAX_AGE_HOURS=72`
-
-### B3. Database
-| Variable | Local value | Production value |
+| Step | Where | What to do |
 |---|---|---|
-| `DB_HOST` | `127.0.0.1` | `127.0.0.1` |
-| `DB_PORT` | `3306` | `3306` |
-| `DB_USER` | the local user you create (e.g. `findwiseo_app`) | `findwiseo_app` (SELECT, INSERT, UPDATE, DELETE only) |
-| `DB_NAME` | `findwiseo` | `findwiseo` |
-| `DB_CONNECTION_LIMIT` | `10` | `10` |
+| 1a | https://resend.com (sign up or in) | Free plan: 100 emails/day, 3,000/month ([pricing](https://resend.com/pricing)) |
+| 1b | Resend → **Domains** | Add your domain, add the DNS records Resend shows (SPF, DKIM) at your domain registrar, and wait until it says *Verified*. A `@gmail.com` address cannot be verified. |
+| 1c | Resend → **API Keys** | Create a key. Sending access is enough. Copy it once; Resend will not show it again. |
+| 1d | `server/.env` | `SMTP_PASSWORD=<the Resend API key>` |
+| 1e | `server/.env` | `MAIL_FROM=findwiseo <alerts@<your verified domain>>` and `CONTACT_INBOX=<an inbox you read>` |
+| 1f | `server/.env` | Switch `MAIL_TRANSPORT=log` to `MAIL_TRANSPORT=smtp` only when you want real emails to be sent |
+| 1g | Terminal | `cd server && npm run check:mail`: connects and logs in to Resend, sends **no** email, never prints the key |
 
-Migrations run with a separate user that is allowed to change the schema (`findwiseo_migrate`), passed only for that command. See docs/DEPLOYMENT.md.
+The fixed Resend values are already in `.env.example` and are not secret:
 
-### B4. Email (Resend example)
 ```
-MAIL_TRANSPORT=smtp          # local development may use: log
-MAIL_FROM=findwiseo <alerts@<your-verified-domain>>
-CONTACT_INBOX=<inbox that should receive contact-form messages>
 SMTP_HOST=smtp.resend.com
 SMTP_PORT=465
-SMTP_SECURE=true             # true for 465 (TLS from the start); false for 587 (STARTTLS)
+SMTP_SECURE=true
 SMTP_USER=resend
-SMTP_PASSWORD=<Resend API key>
 ```
-- The variable is **`MAIL_FROM`**. `SMTP_FROM` is not read by the code.
-- **Port 465 needs `SMTP_SECURE=true`.** With `false` on port 465 the connection fails.
 
-### B5. Cuelinks settings
-| Variable | Value |
-|---|---|
-| `CUELINKS_CHANNEL_ID` | **A whole number** (the channel's numeric id), or leave empty to use your default Cuelinks channel. A channel **name** such as "FINDWISEO Production" is rejected at startup. Find the id in the Cuelinks dashboard, or via `GET /pub_api/v3/channels` (scope `read:channels`). |
-| `CUELINKS_TIMEOUT_MS` | `3000` |
+Resend documents port 465 (or 2465) for TLS from the start, and 587, 2587 or 25 for STARTTLS ([Resend SMTP](https://resend.com/docs/send-with-supabase-smtp)).
+- The server refuses to start if the port and `SMTP_SECURE` disagree, if `SMTP_USER` is not `resend` for Resend, or if `MAIL_FROM` has no email address.
+- In production it also refuses `MAIL_TRANSPORT=log`, and `smtp` without `SMTP_HOST` and `MAIL_FROM`.
 
-### B6. Client build
-| Variable | Where | Value |
+### 2. Google Sign-In (optional feature; needed if "Continue with Google" is part of launch)
+| Step | Where | What to do |
 |---|---|---|
-| `SITE_URL` | Set when building the client (`SITE_URL=https://<your-domain> npm run build`), **not** in server/.env | Writes the Sitemap line into the static robots.txt. When Node serves the site, `/robots.txt` and `/sitemap.xml` come from `APP_URL` instead. |
+| 2a | https://console.cloud.google.com/apis/credentials | Open your OAuth 2.0 client (type: Web application) |
+| 2b | Same client → **Authorised redirect URIs** | Exactly `http://localhost:5173/api/auth/google/callback` (local). Later add `https://<your-domain>/api/auth/google/callback`. Authorised JavaScript origins are not needed. |
+| 2c | Same client → **Reset secret** | Replace the secret that was shared in chat; copy the new one |
+| 2d | APIs & Services → **OAuth consent screen** | Scopes `openid`, `email`, `profile`. While in *Testing*, add your Google account as a test user. |
+| 2e | `server/.env` | `GOOGLE_CLIENT_ID=<…apps.googleusercontent.com>` and `GOOGLE_CLIENT_SECRET=<new secret>`. Set both or neither: one without the other stops startup. |
+| 2f | `server/.env` (optional) | `GOOGLE_CALLBACK_URL=http://localhost:5173/api/auth/google/callback`. If left empty, it defaults to `APP_URL` + `/api/auth/google/callback`. |
+| 2g | Browser | Start backend and Vite, open `http://localhost:5173/login`, click **Continue with Google** |
 
-The client has no API keys: it calls only its own `/api`.
+- Cost: free.
+- The client ID is public. The client secret stays on the server and is sent only to Google's token endpoint.
 
-### B7. Test-only (never set in production)
-`FINDWISEO_TEST_DB`, `FINDWISEO_ALLOW_TEST_FIXTURES` (integration tests and TEST-ONLY fixtures only).
-`MYSQL_OPTIONS_FILE`, `MYSQLDUMP`, `MYSQL` are optional overrides for the backup scripts.
+### 3. Gemini: AI shopping assistant (optional feature)
+| Step | Where | What to do |
+|---|---|---|
+| 3a | https://aistudio.google.com/apikey | Delete the key that was shared in chat; create a new one |
+| 3b | Decide | Free tier: Google may use prompts to improve its products. Users in the EEA, UK and Switzerland require the paid tier (docs/AI_ASSISTANT.md). |
+| 3c | `server/.env` | `GEMINI_API_KEY=<new key>` |
+| 3d | Already set (defaults) | `GEMINI_MODEL=gemini-3.5-flash-lite`, `ASSISTANT_DAILY_LIMIT=200`, `GEMINI_TIMEOUT_MS=20000`, `GEMINI_MAX_OUTPUT_TOKENS=1024` |
+
+- Cost: free tier available.
+- `AI_API_KEY` is an obsolete name, still read as a fallback. Do not set it.
+
+### 4. Cuelinks: affiliate links, deals and sales (needed for affiliate revenue)
+| Step | Where | What to do |
+|---|---|---|
+| 4a | https://www.cuelinks.com → publisher dashboard → API keys ([docs](https://developers.cuelinks.com/docs/authentication)) | Revoke the key that was shared in chat; create a new one with scopes `write:links`, `read:campaigns`, `read:offers`, `read:transactions` |
+| 4b | `server/.env` | `CUELINKS_API_KEY=<new key>` |
+| 4c | Cuelinks dashboard → Channels | `CUELINKS_CHANNEL_ID=<the numeric id>`. A channel **name** is rejected. Leave it empty to use your default channel. |
+| 4d | Terminal | `cd server && npm run cuelinks -- ping`: shows the account currency and key scopes; never prints the key or your email |
+| 4e | Optional, later | Global Postback in the Cuelinks dashboard, with constant parameter `secret` = your `CUELINKS_WEBHOOK_SECRET` (see Part 2) |
+
+- Cost: free for publishers.
+
+### 5. Product feed tokens (when a retailer or network approves you)
+- The variable name is your choice, for example `EXAMPLE_FEED_TOKEN=<token>` in `server/.env`.
+- Reference it in `server/feeds.config.json` as `${EXAMPLE_FEED_TOKEN}`.
+- None exists yet.
 
 ---
 
-## C. Review of the values listed in the request (values not repeated here)
+## Part 2: Values you generate yourself (in your own terminal, never in a chat)
 
-| # | Item | Finding | Action |
-|---|---|---|---|
-| 1 | `GEMINI_API_KEY` | A real-looking key was pasted into chat | **Delete it in AI Studio, create a new one**, and put the new one only in `server/.env` |
-| 2 | `CUELINKS_API_KEY` | A real-looking key was pasted into chat | **Revoke and regenerate it in Cuelinks**, then put it only in `server/.env` |
-| 3 | `CUELINKS_CHANNEL_ID` | "FINDWISEO Production" is a name; the code requires the numeric id | Use the numeric id, or leave empty |
-| 4 | `SMTP_HOST` | `smtp.resend.com` is correct | — |
-| 5 | `SMTP_PORT` | `465` is correct | Also set `SMTP_SECURE=true` |
-| 6 | `SMTP_USER` | `resend` is correct | — |
-| 7 | `SMTP_PASSWORD` | A real-looking Resend key was pasted into chat, and it looks shorter than a full key | **Revoke it in Resend, create a new key**, and copy it completely |
-| 8 | `SMTP_FROM` | Wrong name (the code reads `MAIL_FROM`), and a `@gmail.com` sender cannot be verified in Resend | `MAIL_FROM=findwiseo <alerts@<your-domain>>` after verifying the domain in Resend |
-| 9–13 | `DB_*` | Not created yet: the local MySQL root password is still unset | Set the root password, create the database and user (I will give the SQL), then fill these in |
-| 14 | `JWT_SECRET` | Still the example placeholder | Generate one with `openssl rand -base64 48` |
-| 15 | `CLIENT_ORIGIN` | `http://localhost:5173` is right for local development | Production: `https://<your-domain>` |
-| 16 | Others | `APP_URL`, `CONTACT_INBOX`, `MAIL_TRANSPORT`, `SMTP_SECURE`, and optionally `CUELINKS_WEBHOOK_SECRET` and feed tokens. No credentials are needed for ECB rates, uptime monitoring or HTTPS certificates. | See sections A and B |
+| Variable | Generate with | Notes |
+|---|---|---|
+| `JWT_SECRET` | `openssl rand -base64 48` | Required in production (32+ characters, not the example value). In `server/.env`, paste it and remove the `#` in front of the line. Changing it later signs everyone out. |
+| `CUELINKS_WEBHOOK_SECRET` (optional) | `openssl rand -base64 32` | 24+ characters. Enables `POST /api/webhooks/cuelinks/transactions`. Enter the same value in the Cuelinks postback settings. |
+| `DB_PASSWORD` | Already done | Production uses separate MySQL users and passwords (docs/DEPLOYMENT.md) |
 
 ---
 
-## D. Consolidated collection checklist
+## Part 3: Settings (not secret), with their values
 
-Collect everything in one sitting, then enter it into `server/.env` in one edit.
+| Variable | Local value (in `server/.env`) | Production |
+|---|---|---|
+| `NODE_ENV` | `development` | `production` |
+| `PORT` | `4000` | `4000` |
+| `CLIENT_ORIGIN`, `APP_URL` | `http://localhost:5173` | `https://<your-domain>` |
+| `CLIENT_DIST_DIR` | empty | `/srv/findwiseo/current/client/dist` |
+| `TRUST_PROXY` / `LOG_REQUESTS` | `1` / `false` | `1` (or `2` behind a CDN) / `true` |
+| `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_NAME`, `DB_CONNECTION_LIMIT` | set ✅ | production values |
+| `JWT_EXPIRES_IN`, `COOKIE_SECURE` | `2h`, `false` | `2h` (cookies are Secure in production regardless) |
+| `DEFAULT_CURRENCY`, `DEFAULT_COUNTRY`, `OFFER_MAX_AGE_HOURS` | `INR`, `IN`, `72` | same |
+| `MAIL_TRANSPORT` | `log` until Resend is ready | `smtp` |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER` | `smtp.resend.com`, `465`, `true`, `resend` | same |
+| `CUELINKS_TIMEOUT_MS` | `3000` | `3000` |
+| `SITE_URL` | not in `.env`: a client build setting | `SITE_URL=https://<your-domain> npm run build` |
 
-**From external dashboards**
-- [ ] **Gemini:** a NEW key from https://aistudio.google.com/apikey (delete the one pasted into chat). Decide free or paid tier.
-- [ ] **Cuelinks:** a NEW API key with scopes `write:links`, `read:campaigns`, `read:offers`, `read:transactions` (revoke the one pasted into chat).
-- [ ] **Cuelinks:** the numeric channel id (or leave empty).
-- [ ] **Resend:** verify your domain (add the DNS records it shows).
-- [ ] **Resend:** a NEW API key (revoke the one pasted into chat).
-- [ ] **Resend:** the sender address on the verified domain.
-- [ ] An inbox address for contact-form messages (`CONTACT_INBOX`).
-- [ ] Your domain name (for `APP_URL`, `CLIENT_ORIGIN` and the sender domain).
-- [ ] Approved product feed URLs and tokens, when retailers or networks approve you.
+Not for you to set:
+- `FINDWISEO_TEST_DB`, `FINDWISEO_ALLOW_TEST_FIXTURES` and `FINDWISEO_IGNORE_ENV_FILE` are test-only.
+- `AI_API_KEY` is obsolete.
 
-**Generated by you, in your own terminal**
-- [ ] `JWT_SECRET`: `openssl rand -base64 48`
-- [ ] `DB_PASSWORD` for the app user: `openssl rand -base64 32`
-- [ ] `CUELINKS_WEBHOOK_SECRET` (optional): `openssl rand -base64 32`
-- [ ] Production only: passwords for the `findwiseo_migrate` and `findwiseo_backup` MySQL users
+No credentials are needed for ECB exchange rates, HTTPS certificates or uptime monitoring.
 
-**Then**
-1. `cp server/.env.example server/.env && chmod 600 server/.env`, and fill in the values.
-2. Run `npm run check:env`. It shows "set" or "not set" for each value, never the values themselves.
-3. Run `npm run cuelinks -- ping`. It confirms the Cuelinks key and its scopes.
+---
+
+## Step-by-step: collect everything, then enter it once
+
+1. **Resend:** verify your domain (1b; DNS can take a while, so start first), then create a new API key (1c).
+2. **Google Cloud:** check the redirect URI and consent screen (2b, 2d), then reset and copy the secret (2c).
+3. **Gemini:** create a new key (3a) and decide free or paid tier (3b).
+4. **Cuelinks:** create a new key with the four scopes (4a), and note the numeric channel ID (4c).
+5. **Your terminal:** `openssl rand -base64 48` for `JWT_SECRET`; optionally `openssl rand -base64 32` for `CUELINKS_WEBHOOK_SECRET`.
+6. **Open `server/.env`** (`open -e server/.env`) and fill in, in one edit:
+   - `JWT_SECRET` (remove the `#`)
+   - `SMTP_PASSWORD`, `MAIL_FROM`, `CONTACT_INBOX`
+   - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`
+   - `GEMINI_API_KEY`
+   - `CUELINKS_API_KEY`, `CUELINKS_CHANNEL_ID`, and optionally `CUELINKS_WEBHOOK_SECRET`
+
+   The Resend SMTP host, port, TLS and user lines are already in `.env.example`. Copy them into `server/.env` if they are not there yet.
+7. **Verify** (none of these prints a secret):
+   - `npm run check:env`: every value set, all checks passed
+   - `npm run check:mail`: Resend login OK, no email sent
+   - `npm run cuelinks -- ping`: key and scopes OK
+   - Browser: **Continue with Google** on `http://localhost:5173/login`
+8. **Only then** switch `MAIL_TRANSPORT=smtp`, and send yourself one test email through the app (registration or forgot-password).

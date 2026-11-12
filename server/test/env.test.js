@@ -124,3 +124,19 @@ test('production requires the Google callback to be https and on the site origin
   assert.match(loadWith({ ...prod, GOOGLE_CALLBACK_URL: 'http://example.invalid/api/auth/google/callback' }).err, /must be https/);
   assert.match(loadWith({ ...prod, GOOGLE_CALLBACK_URL: 'https://api.other.invalid/api/auth/google/callback' }).err, /APP_URL origin/);
 });
+
+test('SMTP port and TLS mode must agree, and Resend needs the username "resend"', () => {
+  const dev = { NODE_ENV: 'development', MAIL_TRANSPORT: 'smtp' };
+  assert.match(loadWith({ ...dev, SMTP_HOST: 'smtp.resend.com', SMTP_PORT: '465', SMTP_SECURE: 'false', SMTP_USER: 'resend' }).err, /465 needs SMTP_SECURE=true/);
+  assert.match(loadWith({ ...dev, SMTP_HOST: 'smtp.resend.com', SMTP_PORT: '587', SMTP_SECURE: 'true', SMTP_USER: 'resend' }).err, /587 needs SMTP_SECURE=false/);
+  assert.match(loadWith({ ...dev, SMTP_HOST: 'smtp.resend.com', SMTP_PORT: '465', SMTP_SECURE: 'true', SMTP_USER: 'me@example.com' }).err, /must be the word "resend"/);
+  assert.equal(loadWith({ ...dev, SMTP_HOST: 'smtp.resend.com', SMTP_PORT: '465', SMTP_SECURE: 'true', SMTP_USER: 'resend' }).code, 0);
+  assert.equal(loadWith({ ...dev, SMTP_HOST: 'smtp.resend.com', SMTP_PORT: '587', SMTP_SECURE: 'false', SMTP_USER: 'resend' }).code, 0);
+});
+
+test('MAIL_FROM must contain an email address', () => {
+  const dev = { NODE_ENV: 'development' };
+  assert.match(loadWith({ ...dev, MAIL_FROM: 'findwiseo' }).err, /MAIL_FROM/);
+  assert.equal(loadWith({ ...dev, MAIL_FROM: 'findwiseo <alerts@findwiseo.example>' }).code, 0);
+  assert.equal(loadWith({ ...dev, MAIL_FROM: 'alerts@findwiseo.example' }).code, 0);
+});

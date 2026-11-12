@@ -16,7 +16,8 @@
     "check:env": "node scripts/check-env.js",
     "sync:feeds": "node scripts/sync-feeds.js",
     "cuelinks": "node scripts/cuelinks.js",
-    "jobs": "node scripts/jobs.js"
+    "jobs": "node scripts/jobs.js",
+    "check:mail": "node scripts/check-mail.js"
   },
   "engines": {
     "node": ">=20.12"

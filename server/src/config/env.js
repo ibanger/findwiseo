@@ -98,6 +98,23 @@ if (googleClientId || googleClientSecret) {
   if (parsed.pathname !== '/api/auth/google/callback' || parsed.search || parsed.hash) throw new Error('GOOGLE_CALLBACK_URL must end with /api/auth/google/callback and have no query or fragment');
 }
 
+// SMTP port and TLS mode must agree, or every email fails at send time. Resend (the chosen provider) documents
+// 465/2465 for TLS from the start and 587/2587/25 for STARTTLS (https://resend.com/docs/send-with-supabase-smtp).
+const IMPLICIT_TLS_PORTS = [465, 2465];
+const STARTTLS_PORTS = [25, 587, 2587];
+if (mailTransport === 'smtp' && process.env.SMTP_HOST) {
+  const port = Number(process.env.SMTP_PORT || 587);
+  const secure = process.env.SMTP_SECURE === 'true';
+  if (IMPLICIT_TLS_PORTS.includes(port) && !secure) throw new Error(`SMTP_PORT=${port} needs SMTP_SECURE=true (TLS from the start)`);
+  if (STARTTLS_PORTS.includes(port) && secure) throw new Error(`SMTP_PORT=${port} needs SMTP_SECURE=false (STARTTLS)`);
+  if (/(^|\.)resend\.com$/i.test(process.env.SMTP_HOST.trim()) && (process.env.SMTP_USER || '') !== 'resend') {
+    throw new Error('For Resend SMTP, SMTP_USER must be the word "resend" (the API key goes in SMTP_PASSWORD)');
+  }
+}
+if (process.env.MAIL_FROM && !/<[^<>\s@]+@[^<>\s@]+\.[^<>\s@]+>$|^[^<>\s@]+@[^<>\s@]+\.[^<>\s@]+$/.test(process.env.MAIL_FROM.trim())) {
+  throw new Error('MAIL_FROM must be an address such as alerts@your-domain or "findwiseo <alerts@your-domain>"');
+}
+
 const marketCountry = (process.env.DEFAULT_COUNTRY || 'IN').toUpperCase();
 if (!/^[A-Z]{2}$/.test(marketCountry)) {
   throw new Error('DEFAULT_COUNTRY must be a 2-letter country code');
