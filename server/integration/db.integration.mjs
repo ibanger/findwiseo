@@ -16,6 +16,10 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const serverRoot = path.resolve(here, '..');
 const fixtures = path.join(serverRoot, 'test-fixtures');
 
+// Google Sign-In is enabled with TEST-ONLY settings; Google itself is replaced by a local test double below.
+process.env.GOOGLE_CLIENT_ID = 'test-only-client.apps.googleusercontent.com';
+process.env.GOOGLE_CLIENT_SECRET = 'test-only-client-secret-not-real';
+
 // Read the environment before any module loads it. Keep the opt-in local to this suite.
 const { env } = await import('../src/config/env.js');
 const allowed = process.env.FINDWISEO_TEST_DB === '1' && /_test$/.test(env.db.database) && !env.isProduction;
@@ -35,6 +39,13 @@ const { env: appEnv } = await import('../src/config/env.js');
 const { registerAdapter } = await import('../src/services/retailerIntegrations/index.js');
 const cuelinksSync = await import('../src/services/affiliate/cuelinksSync.js');
 const userData = await import('../src/services/userDataService.js');
+const assistant = await import('../src/services/assistantService.js');
+const assistantUsage = await import('../src/services/assistant/usage.js');
+const account = await import('../src/services/account/accountService.js');
+const { sessionStore } = await import('../src/middleware/auth.js');
+const { checkPriceAlerts } = await import('../src/services/alertService.js');
+const { sendDueMessages } = await import('../src/services/notifications/outboxSender.js');
+const rates = await import('../src/services/rates/ecbRates.js');
 
 const readFixture = (name) => {
   const { rows, errors } = validateCatalogueRecords(csvToRecords(fs.readFileSync(path.join(fixtures, name), 'utf8')));
@@ -60,11 +71,14 @@ async function cleanupTestRows() {
   await query("DELETE FROM products WHERE slug LIKE 'test-only-%'");
   await query("DELETE FROM retailers WHERE slug LIKE 'test-only-%'");
   await query("DELETE FROM categories WHERE slug LIKE 'test-only-%'");
-  await query("DELETE FROM users WHERE email LIKE '%@integration-test.invalid'");
+  await query("DELETE FROM users WHERE email LIKE '%@integration-test.invalid' OR email LIKE '%@google-test.invalid'");
   await query("DELETE FROM import_runs WHERE source_name LIKE 'test-only-%' OR source_name LIKE 'TEST-ONLY-%'");
   await query("DELETE FROM affiliate_transactions WHERE campaign_name LIKE 'TEST ONLY%'");
   await query("DELETE FROM affiliate_campaigns WHERE name LIKE 'TEST ONLY%'");
   await query("DELETE FROM integration_state WHERE name LIKE 'cuelinks.%'");
+  await query('DELETE FROM assistant_usage');
+  await query("DELETE FROM notification_outbox WHERE subject LIKE '%TEST ONLY%' OR body LIKE '%TEST ONLY%' OR kind IS NOT NULL");
+  await query("DELETE FROM exchange_rates WHERE source = 'ECB'");
 }
 
 before(async () => {
@@ -413,7 +427,7 @@ test('an outbound click is recorded against the offer and returns the plain reta
 test('the import CLI refuses test fixtures in production', { skip }, () => {
   const result = spawnSync(process.execPath, [path.join(serverRoot, 'scripts/import-catalogue.js'), path.join(fixtures, 'TEST-ONLY-catalogue.csv')], {
     cwd: serverRoot,
-    env: { ...process.env, NODE_ENV: 'production', FINDWISEO_ALLOW_TEST_FIXTURES: '1', JWT_SECRET: 'x'.repeat(40), DB_PASSWORD: 'x', CLIENT_ORIGIN: 'https://example.invalid' },
+    env: { ...process.env, NODE_ENV: 'production', FINDWISEO_ALLOW_TEST_FIXTURES: '1', JWT_SECRET: 'x'.repeat(40), DB_PASSWORD: 'x', CLIENT_ORIGIN: 'https://example.invalid', APP_URL: 'https://example.invalid', MAIL_TRANSPORT: 'disabled' },
     encoding: 'utf8',
   });
   assert.equal(result.status, 1);
@@ -434,6 +448,72 @@ test('the import CLI refuses test fixtures unless the opt-in and _test database 
   });
   assert.equal(withOptIn.status, 0, withOptIn.stderr);
   assert.match(withOptIn.stdout, /Dry run/);
+});
+
+// ---- Phase 4: full-text search, category tree, retailer filter, autocomplete ----
+
+test('full-text search ranks by relevance and needs every word', { skip }, async () => {
+  const base = gtinRow({ gtin: null, categorySlug: null, categoryName: null });
+  await writeCatalogueRows([
+    { ...base, productSlug: 'test-only-ft-kettle', productName: 'TEST ONLY Steel Kettle', description: 'TEST ONLY kettle kettle steel', productUrl: 'https://test-only-shop-one.invalid/k1' },
+    { ...base, productSlug: 'test-only-ft-mug', productName: 'TEST ONLY Steel Mug', description: 'TEST ONLY mug for a kettle set', productUrl: 'https://test-only-shop-one.invalid/k2' },
+  ], { sourceFile: 'test-only-ft' });
+
+  const both = await productService.searchProducts({ q: 'steel kettle', sort: 'relevance', page: 1, pageSize: 10 });
+  assert.deepEqual(both.items.map((i) => i.slug).slice(0, 2), ['test-only-ft-kettle', 'test-only-ft-mug'], 'the kettle ranks above the mug');
+  const allWords = await productService.searchProducts({ q: 'steel mug', sort: 'relevance', page: 1, pageSize: 10 });
+  assert.deepEqual(allWords.items.map((i) => i.slug), ['test-only-ft-mug']);
+  const prefix = await productService.searchProducts({ q: 'kett', sort: 'relevance', page: 1, pageSize: 10 });
+  assert.ok(prefix.items.some((i) => i.slug === 'test-only-ft-kettle'), 'prefix matching');
+  const stop = await productService.searchProducts({ q: 'the kettle', sort: 'relevance', page: 1, pageSize: 10 });
+  assert.ok(stop.total >= 1, 'a stopword in the query does not empty the results');
+});
+
+test('a category filter includes subcategories, and loops are refused', { skip }, async () => {
+  const base = gtinRow({ gtin: null });
+  await writeCatalogueRows([{
+    ...base, productSlug: 'test-only-headphones-1', productName: 'TEST ONLY Headphones', productUrl: 'https://test-only-shop-one.invalid/h1',
+    categorySlug: 'test-only-headphones', categoryName: 'TEST ONLY Headphones', parentCategorySlug: 'test-only-audio', parentCategoryName: 'TEST ONLY Audio',
+  }], { sourceFile: 'test-only-cats-1' });
+  await writeCatalogueRows([{
+    ...base, productSlug: 'test-only-speaker-1', productName: 'TEST ONLY Speaker', productUrl: 'https://test-only-shop-one.invalid/s1',
+    categorySlug: 'test-only-audio', categoryName: 'TEST ONLY Audio', parentCategorySlug: 'test-only-electronics', parentCategoryName: 'TEST ONLY Electronics',
+  }], { sourceFile: 'test-only-cats-2' });
+
+  const top = await productService.searchProducts({ category: 'test-only-electronics', sort: 'name', page: 1, pageSize: 10 });
+  assert.deepEqual(top.items.map((i) => i.slug).sort(), ['test-only-headphones-1', 'test-only-speaker-1']);
+  const leaf = await productService.searchProducts({ category: 'test-only-headphones', sort: 'name', page: 1, pageSize: 10 });
+  assert.deepEqual(leaf.items.map((i) => i.slug), ['test-only-headphones-1']);
+
+  const cats = await productService.listCategories();
+  const electronics = cats.find((c) => c.slug === 'test-only-electronics');
+  assert.equal(electronics.productCount, 2, 'parent counts include subcategory products');
+  assert.equal(cats.find((c) => c.slug === 'test-only-headphones').parentId, cats.find((c) => c.slug === 'test-only-audio').id);
+
+  await assert.rejects(() => writeCatalogueRows([{
+    ...base, productSlug: 'test-only-loop', productName: 'TEST ONLY Loop', productUrl: 'https://test-only-shop-one.invalid/l',
+    categorySlug: 'test-only-electronics', categoryName: 'TEST ONLY Electronics', parentCategorySlug: 'test-only-headphones', parentCategoryName: 'TEST ONLY Headphones',
+  }], { sourceFile: 'test-only-cats-3' }), /category loop/);
+});
+
+test('the retailer filter keeps products that retailer currently offers', { skip }, async () => {
+  const two = await productService.searchProducts({ retailer: 'test-only-shop-two', sort: 'name', page: 1, pageSize: 50 });
+  assert.ok(two.items.length >= 1);
+  for (const item of two.items) {
+    const detail = await productService.getProductBySlug(item.slug);
+    assert.ok(detail.offers.some((o) => o.retailer.slug === 'test-only-shop-two'));
+  }
+  const retailers = await productService.listRetailers();
+  assert.ok(retailers.find((r) => r.slug === 'test-only-shop-two').productCount >= 1);
+});
+
+test('autocomplete returns catalogue product names and brands', { skip }, async () => {
+  const s = await productService.suggestProducts('steel ket');
+  assert.ok(s.some((x) => x.type === 'product' && x.slug === 'test-only-ft-kettle'));
+  const brand = await productService.suggestProducts('TEST ONLY Br');
+  assert.ok(brand.some((x) => x.type === 'brand' && x.label === 'TEST ONLY Brand'));
+  const short = await productService.suggestProducts('TE');
+  assert.ok(short.length > 0, 'two characters use the prefix fallback');
 });
 
 // ---- Phase 3: Cuelinks click tracking, campaigns, offers, transactions and postbacks ----
@@ -570,4 +650,412 @@ test('the affiliate report summarises clicks and transactions from the database'
   assert.ok(report.clicks.affiliated >= 1);
   const pending = report.transactions.find((t) => t.status === 'pending' && t.currency === 'INR');
   assert.ok(pending && pending.matchedToClick >= 1);
+});
+
+// ---- Phase 5: AI assistant grounding, answer checks and daily cap ----
+// A recording provider stands in for Gemini, so the test can see exactly what the model would receive.
+
+function recordingProvider(reply) {
+  const seen = [];
+  return {
+    seen,
+    provider: {
+      name: 'test-provider',
+      isConfigured: () => true,
+      answer: async (input) => {
+        seen.push(input);
+        return typeof reply === 'function' ? reply(input) : reply;
+      },
+    },
+  };
+}
+
+test('the assistant retrieves catalogue products for a natural-language question and grounds the answer in them', { skip }, async () => {
+  const { seen, provider } = recordingProvider(({ context }) => {
+    const kettle = context.products.find((p) => p.slug === 'test-only-ft-kettle');
+    return { text: `TEST ONLY Steel Kettle is ₹${kettle.offers[0].price} at ${kettle.offers[0].retailer}.`, productIds: [kettle.id, 999999] };
+  });
+  assistant.registerAssistantProvider(provider);
+  const result = await assistant.answerShoppingQuestion({ question: 'is there a steel kettle for my kitchen?', history: [], contextProductIds: [] });
+
+  const context = seen[0].context;
+  assert.ok(context.products.some((p) => p.slug === 'test-only-ft-kettle'), 'natural-language full-text retrieval');
+  const kettle = context.products.find((p) => p.slug === 'test-only-ft-kettle');
+  assert.ok(kettle.offers.length >= 1 && kettle.offers.every((o) => typeof o.price === 'string'));
+  assert.ok(kettle.priceHistory90Days, 'recorded price history is included');
+  assert.equal(result.verified, true);
+  assert.match(result.text, /TEST ONLY Steel Kettle is ₹/);
+  assert.deepEqual(result.products.map((p) => p.slug), ['test-only-ft-kettle'], 'ids not in the context are dropped');
+  assert.equal(result.products[0].bestOffer.currency, 'INR', 'cards carry database prices');
+});
+
+test('an answer with a price that is not in the catalogue is withheld', { skip }, async () => {
+  const { provider } = recordingProvider(({ context }) => ({ text: 'Big sale: only ₹1 today!', productIds: [context.products[0].id] }));
+  assistant.registerAssistantProvider(provider);
+  const result = await assistant.answerShoppingQuestion({ question: 'steel kettle deal', history: [], contextProductIds: [] });
+  assert.equal(result.verified, false);
+  assert.doesNotMatch(result.text, /₹1 today/);
+  assert.ok(result.products.length >= 1, 'verified product cards are still shown');
+});
+
+test('follow-up questions keep the previous products and pass the conversation history', { skip }, async () => {
+  const [mug] = await query("SELECT id FROM products WHERE slug = 'test-only-ft-mug'");
+  const { seen, provider } = recordingProvider({ text: 'Here is the comparison.', productIds: [] });
+  assistant.registerAssistantProvider(provider);
+  const history = [{ role: 'user', text: 'mugs?' }, { role: 'assistant', text: 'One mug matches.' }];
+  await assistant.answerShoppingQuestion({ question: 'compare it with a kettle', history, contextProductIds: [Number(mug.id)] });
+  assert.equal(seen[0].context.products[0].slug, 'test-only-ft-mug', 'previous products come first');
+  assert.deepEqual(seen[0].history, history);
+});
+
+test('with no matching products the assistant says so without calling the provider or using quota', { skip }, async () => {
+  const before = await assistantUsage.assistantUsageToday();
+  const { seen, provider } = recordingProvider({ text: 'x', productIds: [] });
+  assistant.registerAssistantProvider(provider);
+  const result = await assistant.answerShoppingQuestion({ question: 'zzqxv unobtainium widget', history: [], contextProductIds: [] });
+  assert.equal(seen.length, 0);
+  assert.equal(result.grounded, false);
+  assert.match(result.text, /No products/);
+  assert.deepEqual(await assistantUsage.assistantUsageToday(), before);
+});
+
+test('the daily request cap is enforced across calls and provider failures are counted', { skip }, async () => {
+  await query('DELETE FROM assistant_usage');
+  await query("DELETE FROM notification_outbox WHERE subject LIKE '%TEST ONLY%' OR body LIKE '%TEST ONLY%' OR kind IS NOT NULL");
+  await query("DELETE FROM exchange_rates WHERE source = 'ECB'");
+  assert.equal(await assistantUsage.reserveAssistantRequest(2), true);
+  assert.equal(await assistantUsage.reserveAssistantRequest(2), true);
+  assert.equal(await assistantUsage.reserveAssistantRequest(2), false, 'the third request in a day is refused at limit 2');
+
+  await query('UPDATE assistant_usage SET requests = ? WHERE usage_date = CURDATE()', [appEnv.ai.dailyRequestLimit]);
+  const { provider } = recordingProvider({ text: 'x', productIds: [] });
+  assistant.registerAssistantProvider(provider);
+  await assert.rejects(assistant.answerShoppingQuestion({ question: 'steel kettle', history: [], contextProductIds: [] }), (e) => e.status === 503 && /daily limit/.test(e.message));
+
+  await query('DELETE FROM assistant_usage');
+  await query("DELETE FROM notification_outbox WHERE subject LIKE '%TEST ONLY%' OR body LIKE '%TEST ONLY%' OR kind IS NOT NULL");
+  await query("DELETE FROM exchange_rates WHERE source = 'ECB'");
+  assistant.registerAssistantProvider({ name: 'failing', isConfigured: () => true, answer: async () => { throw Object.assign(new Error('rate limited'), { status: 429 }); } });
+  const originalError = console.error;
+  console.error = () => {};
+  try {
+    await assert.rejects(assistant.answerShoppingQuestion({ question: 'steel kettle', history: [], contextProductIds: [] }), (e) => e.status === 503 && /busy/.test(e.message));
+  } finally {
+    console.error = originalError;
+  }
+  const usage = await assistantUsage.assistantUsageToday();
+  assert.equal(usage.requests, 1);
+  assert.equal(usage.failures, 1);
+});
+
+// ---- Phase 6: email verification, password reset, deletion, export, alerts, outbox, rates, markets ----
+
+const tokenFrom = (body, path) => decodeURIComponent(new RegExp(`/${path}\\?token=([^\\s]+)`).exec(body)[1]);
+const lastMail = async (userId, kind) => (await query('SELECT id, subject, body FROM notification_outbox WHERE user_id = ? AND kind = ? ORDER BY id DESC LIMIT 1', [userId, kind]))[0];
+
+test('registration queues a confirmation email whose link verifies the address exactly once', { skip }, async () => {
+  const user = await authService.registerUser({ email: 'verify@integration-test.invalid', password: 'correct-horse-1', displayName: 'TEST ONLY Verify' });
+  assert.equal(user.emailVerified, false);
+  await account.sendVerificationEmail(user.id);
+  const mail = await lastMail(user.id, 'verify-email');
+  const token = tokenFrom(mail.body, 'verify-email');
+  const [stored] = await query('SELECT token_hash FROM auth_tokens WHERE user_id = ?', [user.id]);
+  assert.notEqual(stored.token_hash, token, 'only the hash is stored');
+
+  await account.verifyEmail(token);
+  assert.equal((await authService.getUserById(user.id)).emailVerified, true);
+  await assert.rejects(account.verifyEmail(token), /invalid or has expired/, 'a link works once');
+  await assert.rejects(account.verifyEmail('x'.repeat(43)), /invalid or has expired/);
+});
+
+test('password reset: no hint for unknown emails, new password works, and every old session is invalidated', { skip }, async () => {
+  const before = (await query('SELECT COUNT(*) AS n FROM notification_outbox'))[0].n;
+  await account.requestPasswordReset('nobody@integration-test.invalid');
+  assert.equal((await query('SELECT COUNT(*) AS n FROM notification_outbox'))[0].n, before, 'no email for an unknown address');
+
+  const user = await authService.authenticateUser({ email: 'verify@integration-test.invalid', password: 'correct-horse-1' });
+  const versionBefore = await sessionStore.currentVersion(user.id);
+  await account.requestPasswordReset('verify@integration-test.invalid');
+  const token = tokenFrom((await lastMail(user.id, 'password-reset')).body, 'reset-password');
+  await account.resetPassword(token, 'brand-new-pass-2');
+
+  assert.equal(await sessionStore.currentVersion(user.id), versionBefore + 1, 'existing sessions are revoked');
+  await assert.rejects(authService.authenticateUser({ email: 'verify@integration-test.invalid', password: 'correct-horse-1' }), /Invalid/);
+  assert.ok(await authService.authenticateUser({ email: 'verify@integration-test.invalid', password: 'brand-new-pass-2' }));
+  await assert.rejects(account.resetPassword(token, 'another-pass-3'), /invalid or has expired/);
+});
+
+test('price alerts email verified users once per drop, and respect opt-out and unverified addresses', { skip }, async () => {
+  const verified = await authService.authenticateUser({ email: 'verify@integration-test.invalid', password: 'brand-new-pass-2' });
+  const [productA] = await query("SELECT id FROM products WHERE slug = 'test-only-phone-a'");
+  const best = (await productService.getProductBySlug('test-only-phone-a')).offers.find((o) => o.inStock && o.currency === 'INR');
+  await userData.createAlert(verified.id, Number(productA.id), best.priceCents + 100, 'INR');
+
+  const unverified = await authService.registerUser({ email: 'unverified@integration-test.invalid', password: 'correct-horse-1', displayName: 'TEST ONLY U' });
+  await userData.createAlert(unverified.id, Number(productA.id), best.priceCents + 100, 'INR');
+
+  const first = await checkPriceAlerts();
+  assert.equal(first.notified, 1);
+  assert.equal(first.skippedUnverified, 1);
+  const mail = await lastMail(verified.id, 'price-alert');
+  assert.match(mail.body, /TEST ONLY Product A/);
+  assert.match(mail.body, /\/unsubscribe\?u=\d+&t=/);
+
+  assert.equal((await checkPriceAlerts()).notified, 0, 'same price: no repeat email');
+
+  await query('UPDATE product_offers SET price_cents = price_cents - 500 WHERE id = ?', [best.id]);
+  assert.equal((await checkPriceAlerts()).notified, 1, 'a further drop notifies again');
+
+  const [{ u, t }] = [{ u: verified.id, t: (await import('../src/services/account/tokens.js')).unsubscribeSignature(verified.id) }];
+  await account.unsubscribeFromAlerts(u, t);
+  await query('UPDATE product_offers SET price_cents = price_cents - 500 WHERE id = ?', [best.id]);
+  const optedOut = await checkPriceAlerts();
+  assert.equal(optedOut.notified, 0);
+  assert.equal(optedOut.skippedOptedOut, 1);
+  await query('UPDATE product_offers SET price_cents = price_cents + 1000 WHERE id = ?', [best.id]);
+});
+
+test('the outbox sender delivers, retries with backoff, and fails messages without a recipient', { skip }, async () => {
+  const sent = [];
+  const ok = { name: 'test', send: async (m) => { sent.push(m); } };
+  const first = await sendDueMessages({ transport: ok, contactInbox: '' });
+  assert.ok(first.sent >= 1);
+  assert.ok(sent.every((m) => m.to && m.subject && m.text));
+
+  const { queueEmail, queueContactMessage } = await import('../src/services/notificationService.js');
+  const id = await queueEmail({ recipient: 'retry@integration-test.invalid', subject: 'TEST ONLY retry', body: 'TEST ONLY', kind: 'test' });
+  const failing = { name: 'test', send: async () => { throw new Error('smtp 421 try later'); } };
+  const r = await sendDueMessages({ transport: failing });
+  assert.equal(r.retried, 1);
+  const [row] = await query('SELECT status, attempts, last_error, next_attempt_at > NOW() AS later FROM notification_outbox WHERE id = ?', [id]);
+  assert.deepEqual([row.status, Number(row.attempts), row.last_error, Number(row.later)], ['pending', 1, 'smtp 421 try later', 1]);
+  assert.equal((await sendDueMessages({ transport: ok })).sent, 0, 'not retried before its backoff time');
+
+  const contactId = await queueContactMessage({ name: 'TEST ONLY', email: 'sender@integration-test.invalid', message: 'TEST ONLY message' });
+  await sendDueMessages({ transport: ok, contactInbox: '' });
+  const [contact] = await query('SELECT status, last_error FROM notification_outbox WHERE id = ?', [contactId]);
+  assert.equal(contact.status, 'failed');
+  assert.match(contact.last_error, /CONTACT_INBOX/);
+});
+
+test('account export contains the account data and no secrets; deletion needs the password and removes the account', { skip }, async () => {
+  const user = await authService.authenticateUser({ email: 'verify@integration-test.invalid', password: 'brand-new-pass-2' });
+  const [productA] = await query("SELECT id FROM products WHERE slug = 'test-only-phone-a'");
+  await userData.addToWishlist(user.id, Number(productA.id));
+
+  const data = await account.exportAccountData(user.id);
+  assert.equal(data.account.email, 'verify@integration-test.invalid');
+  assert.equal(data.wishlist.length, 1);
+  assert.ok(data.priceAlerts.length >= 1);
+  const text = JSON.stringify(data);
+  assert.ok(!/password_hash|token_hash|ip_hash/.test(text));
+
+  await assert.rejects(account.deleteAccount(user.id, 'wrong-password'), /Password is incorrect/);
+  await account.deleteAccount(user.id, 'brand-new-pass-2');
+  assert.equal(await authService.getUserById(user.id), null);
+  assert.equal(await sessionStore.currentVersion(user.id), null, 'no session can survive');
+  const [left] = await query('SELECT (SELECT COUNT(*) FROM wishlist_items WHERE user_id = ?) AS w, (SELECT COUNT(*) FROM price_alerts WHERE user_id = ?) AS a, (SELECT COUNT(*) FROM notification_outbox WHERE user_id = ?) AS m', [user.id, user.id, user.id]);
+  assert.deepEqual([Number(left.w), Number(left.a), Number(left.m)], [0, 0, 0]);
+});
+
+test('ECB rates are stored and served only while recent', { skip }, async () => {
+  const today = (await query('SELECT CURDATE() AS d'))[0].d;
+  const iso = today instanceof Date ? today.toISOString().slice(0, 10) : String(today);
+  await rates.storeRates({ date: iso, rates: { USD: 1.1127, INR: 104.254, GBP: 0.83618, JPY: 177.18, CHF: 0.93 } });
+  const latest = await rates.latestRates(['INR', 'USD', 'EUR', 'GBP']);
+  assert.equal(latest.rates.EUR, 1);
+  assert.equal(latest.rates.INR, 104.254);
+  assert.equal(latest.rates.JPY, undefined, 'only requested currencies');
+  await query("UPDATE exchange_rates SET rate_date = CURDATE() - INTERVAL 10 DAY WHERE source = 'ECB'");
+  assert.equal(await rates.latestRates(['INR']), null, 'stale rates give no estimate at all');
+});
+
+test('market selection shows only retailers selling to that country, priced in its currency', { skip }, async () => {
+  const base = gtinRow({ gtin: null, categorySlug: null, categoryName: null });
+  await writeCatalogueRows([{
+    ...base, productSlug: 'test-only-phone-a', retailerSlug: 'test-only-us-shop', retailerName: 'TEST ONLY US Shop',
+    retailerWebsiteUrl: 'https://test-only-us-shop.invalid/', productUrl: 'https://test-only-us-shop.invalid/a', priceCents: 1999, currency: 'USD',
+  }], { sourceFile: 'test-only-market' });
+  await query("UPDATE retailers SET country = 'US' WHERE slug = 'test-only-us-shop'");
+
+  const us = await productService.searchProducts({ q: 'TEST ONLY Product A', country: 'US', sort: 'name', page: 1, pageSize: 10 });
+  const usItem = us.items.find((i) => i.slug === 'test-only-phone-a');
+  assert.equal(us.currency, 'USD');
+  assert.equal(usItem.bestPriceCents, 1999);
+  assert.equal(usItem.offerCount, 1, 'Indian retailers are not part of the US market');
+
+  const india = await productService.getProductBySlug('test-only-phone-a', { country: 'IN' });
+  assert.ok(india.offers.every((o) => o.retailer.slug !== 'test-only-us-shop'), 'retailers without a country count as the launch market');
+  const usDetail = await productService.getProductBySlug('test-only-phone-a', { country: 'US' });
+  assert.deepEqual(usDetail.offers.map((o) => o.retailer.slug), ['test-only-us-shop']);
+});
+
+// ---- Phase 7: server-rendered product metadata, sitemap and readiness ----
+
+test('product pages get server-rendered title, canonical URL and JSON-LD from database rows only', { skip }, async () => {
+  const site = await import('../src/web/site.js');
+  const { status, head } = await site.headForPath('/product/test-only-phone-b');
+  assert.equal(status, 200);
+  assert.match(head, /<title>TEST ONLY Product B \| findwiseo<\/title>/);
+  assert.match(head, /rel="canonical" href="[^"]*\/product\/test-only-phone-b"/);
+  const ld = JSON.parse(/<script type="application\/ld\+json">(.*?)<\/script>/.exec(head)[1]);
+  assert.equal(ld['@type'], 'Product');
+  const detail = await productService.getProductBySlug('test-only-phone-b');
+  if (detail.offers.some((o) => o.inStock && o.currency === 'INR')) {
+    assert.equal(ld.offers.lowPrice, (Math.min(...detail.offers.filter((o) => o.inStock && o.currency === 'INR').map((o) => o.priceCents)) / 100).toFixed(2));
+  } else {
+    assert.equal(ld.offers, undefined, 'no current offer, no offers block');
+  }
+  const missing = await site.headForPath('/product/test-only-does-not-exist');
+  assert.equal(missing.status, 404);
+  assert.match(missing.head, /noindex/);
+});
+
+test('the sitemap lists public pages, categories and products with a current price', { skip }, async () => {
+  const site = await import('../src/web/site.js');
+  const xml = await site.buildSitemap();
+  assert.match(xml, /^<\?xml/);
+  assert.match(xml, /<loc>[^<]*\/discover<\/loc>/);
+  assert.match(xml, /<loc>[^<]*\/product\/test-only-phone-a<\/loc><lastmod>\d{4}-\d{2}-\d{2}<\/lastmod>/);
+  assert.ok(!xml.includes('/product/test-only-phone-b<'), 'a product with only stale prices is left out');
+  assert.match(xml, /<loc>[^<]*\/discover\/test-only-electronics<\/loc>/);
+});
+
+test('readiness reports applied migrations and nothing pending', { skip }, async () => {
+  const { readiness } = await import('../src/services/health.js');
+  const status = await readiness();
+  assert.equal(status.ready, true);
+  assert.deepEqual(status.migrations.pending, []);
+  assert.equal(status.migrations.applied, (await listMigrationFiles()).length);
+});
+
+// ---- Google Sign-In, end to end over HTTP with a test double for Google ----
+
+const { once: onceEvent } = await import('node:events');
+const cryptoMod = await import('node:crypto');
+const googleOauth = await import('../src/services/oauth/google.js');
+const { createApp } = await import('../src/app.js');
+
+const gKeys = cryptoMod.generateKeyPairSync('rsa', { modulusLength: 2048 });
+const gJwk = { ...gKeys.publicKey.export({ format: 'jwk' }), kid: 'test-kid', alg: 'RS256', use: 'sig' };
+let nextClaims = null;
+const signToken = (claims) => {
+  const enc = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  const input = `${enc({ alg: 'RS256', kid: 'test-kid' })}.${enc(claims)}`;
+  return `${input}.${cryptoMod.sign('RSA-SHA256', Buffer.from(input), gKeys.privateKey).toString('base64url')}`;
+};
+googleOauth.setGoogleFetchForTests(async (url, init = {}) => {
+  if (String(url) === googleOauth.GOOGLE_JWKS_URL) return new Response(JSON.stringify({ keys: [gJwk] }), { status: 200 });
+  if (String(url) === googleOauth.GOOGLE_TOKEN_URL) {
+    const form = new URLSearchParams(init.body);
+    if (form.get('code') !== 'test-only-auth-code-0001') return new Response(JSON.stringify({ error: 'invalid_grant' }), { status: 400 });
+    return new Response(JSON.stringify({ id_token: signToken(nextClaims), access_token: 'test-only' }), { status: 200 });
+  }
+  return new Response('', { status: 404 });
+});
+
+let gServer;
+let gBase;
+const startGoogleApp = async () => {
+  if (gServer) return;
+  gServer = createApp().listen(0, '127.0.0.1');
+  await onceEvent(gServer, 'listening');
+  gBase = `http://127.0.0.1:${gServer.address().port}`;
+};
+after(() => gServer && gServer.close());
+
+const setCookie = (res, name) => (res.headers.getSetCookie() || []).find((c) => c.startsWith(`${name}=`));
+
+// Runs the whole browser flow. Returns the final redirect, the session cookie (if any) and /api/auth/me.
+async function googleSignIn(claims, { returnTo = '/wishlist', code = 'test-only-auth-code-0001' } = {}) {
+  await startGoogleApp();
+  const start = await fetch(`${gBase}/api/auth/google?returnTo=${encodeURIComponent(returnTo)}`, { redirect: 'manual' });
+  const auth = new URL(start.headers.get('location'));
+  const stateCookie = setCookie(start, 'fw_oauth_google').split(';')[0];
+  nextClaims = { iss: 'https://accounts.google.com', aud: process.env.GOOGLE_CLIENT_ID, iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 600, nonce: auth.searchParams.get('nonce'), ...claims };
+  const cb = await fetch(`${gBase}/api/auth/google/callback?code=${code}&state=${encodeURIComponent(auth.searchParams.get('state'))}`, { redirect: 'manual', headers: { Cookie: stateCookie } });
+  const session = setCookie(cb, 'fw_session');
+  let me = null;
+  if (session) me = (await (await fetch(`${gBase}/api/auth/me`, { headers: { Cookie: session.split(';')[0] } })).json()).user;
+  return { status: cb.status, location: cb.headers.get('location'), session, me };
+}
+
+test('Google sign-up creates a confirmed account with no password and signs in with the existing session cookie', { skip }, async () => {
+  const r = await googleSignIn({ sub: 'g-sub-new-1', email: 'New.Person@google-test.invalid', email_verified: true, name: 'TEST ONLY New Person' });
+  assert.equal(r.status, 303);
+  assert.equal(r.location, '/wishlist');
+  assert.match(r.session, /HttpOnly/);
+  assert.match(r.session, /SameSite=Strict/, 'the session cookie keeps SameSite=Strict');
+  assert.equal(r.me.email, 'new.person@google-test.invalid');
+  assert.equal(r.me.emailVerified, true);
+  assert.equal(r.me.googleLinked, true);
+  assert.equal(r.me.hasPassword, false);
+  const [prefs] = await query('SELECT country FROM user_preferences WHERE user_id = ?', [r.me.id]);
+  assert.equal(prefs.country, 'IN');
+  await assert.rejects(authService.authenticateUser({ email: 'new.person@google-test.invalid', password: 'anything-at-all' }), /Invalid email or password/);
+});
+
+test('Google sign-in finds a returning user by Google id, even if their Google email changed', { skip }, async () => {
+  const first = await googleSignIn({ sub: 'g-sub-new-1', email: 'new.person@google-test.invalid', email_verified: true });
+  const changed = await googleSignIn({ sub: 'g-sub-new-1', email: 'renamed@google-test.invalid', email_verified: true });
+  assert.equal(changed.me.id, first.me.id, 'sub, not email, identifies the user');
+  const [{ n }] = await query("SELECT COUNT(*) AS n FROM users WHERE email LIKE '%@google-test.invalid'");
+  assert.equal(Number(n), 1, 'no duplicate account');
+});
+
+test('a confirmed password account is linked to Google and keeps its password', { skip }, async () => {
+  const local = await authService.registerUser({ email: 'linked@google-test.invalid', password: 'correct-horse-7', displayName: 'TEST ONLY Linked' });
+  await query('UPDATE users SET email_verified_at = NOW() WHERE id = ?', [local.id]);
+  const r = await googleSignIn({ sub: 'g-sub-linked', email: 'LINKED@google-test.invalid', email_verified: true });
+  assert.equal(r.me.id, local.id);
+  assert.equal(r.me.googleLinked, true);
+  assert.equal(r.me.hasPassword, true);
+  assert.ok(await authService.authenticateUser({ email: 'linked@google-test.invalid', password: 'correct-horse-7' }));
+});
+
+test('an UNCONFIRMED password account is linked, its password disabled and its sessions revoked (pre-hijacking)', { skip }, async () => {
+  const squatter = await authService.registerUser({ email: 'victim@google-test.invalid', password: 'attacker-pass-1', displayName: 'TEST ONLY Squatter' });
+  const versionBefore = await sessionStore.currentVersion(squatter.id);
+  const r = await googleSignIn({ sub: 'g-sub-victim', email: 'victim@google-test.invalid', email_verified: true });
+  assert.equal(r.me.id, squatter.id);
+  assert.equal(r.me.hasPassword, false);
+  assert.equal(r.me.emailVerified, true);
+  assert.equal(await sessionStore.currentVersion(squatter.id), versionBefore + 1, "the squatter's sessions no longer work");
+  await assert.rejects(authService.authenticateUser({ email: 'victim@google-test.invalid', password: 'attacker-pass-1' }), /Invalid email or password/);
+});
+
+test('an email Google has not verified is refused and no account is created', { skip }, async () => {
+  const r = await googleSignIn({ sub: 'g-sub-unverified', email: 'unverified@google-test.invalid', email_verified: false });
+  assert.equal(r.location, '/login?error=google_email_unverified');
+  assert.equal(r.session, undefined);
+  const [{ n }] = await query("SELECT COUNT(*) AS n FROM users WHERE email = 'unverified@google-test.invalid'");
+  assert.equal(Number(n), 0);
+});
+
+test('a second Google account can never take over an email already linked to another Google account', { skip }, async () => {
+  const r = await googleSignIn({ sub: 'g-sub-intruder', email: 'linked@google-test.invalid', email_verified: true });
+  assert.equal(r.location, '/login?error=google_conflict');
+  assert.equal(r.session, undefined);
+  const [row] = await query("SELECT google_sub FROM users WHERE email = 'linked@google-test.invalid'");
+  assert.equal(row.google_sub, 'g-sub-linked');
+});
+
+test('a failed code exchange signs nobody in', { skip }, async () => {
+  const r = await googleSignIn({ sub: 'g-sub-x', email: 'x@google-test.invalid', email_verified: true }, { code: 'test-only-wrong-code-9' });
+  assert.equal(r.location, '/login?error=google_failed');
+  assert.equal(r.session, undefined);
+});
+
+test('a Google-only account is deleted by typing DELETE within 15 minutes of signing in', { skip }, async () => {
+  const r = await googleSignIn({ sub: 'g-sub-delete', email: 'delete-me@google-test.invalid', email_verified: true });
+  const sessionCookie = r.session.split(';')[0];
+  const { csrfToken } = await (await fetch(`${gBase}/api/csrf`)).json();
+  const del = (body) => fetch(`${gBase}/api/account`, {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken, Cookie: `${sessionCookie}; fw_csrf=${csrfToken}` },
+    body: JSON.stringify(body),
+  });
+  assert.equal((await del({ confirm: 'delete' })).status, 400, 'exact word required');
+  assert.equal((await del({ confirm: 'DELETE' })).status, 204);
+  assert.equal(await authService.getUserById(r.me.id), null);
 });

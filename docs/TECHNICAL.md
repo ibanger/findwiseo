@@ -68,12 +68,14 @@ Rate-limit counters are held in memory, so they apply per server process. A mult
 | POST | `/api/auth/logout` | no | Clear session cookie |
 | GET | `/api/auth/me` | optional | Current user or null |
 | PATCH | `/api/auth/profile` | yes | Change display name |
-| GET | `/api/products/search` | no | Search: `q`, `category`, `brand`, `minPrice`, `maxPrice`, `currency`, `inStock`, `sort`, pagination |
+| GET | `/api/products/search` | no | Search: `q` (FULLTEXT, relevance-ranked; LIKE fallback for short terms), `category` (includes subcategories), `brand`, `retailer`, `minPrice`, `maxPrice`, `currency`, `inStock`, `sort`, pagination |
+| GET | `/api/products/suggest?q=` | no | Autocomplete: up to 8 catalogue product names and brands |
 | GET | `/api/products/compare?ids=` | no | Compare 2 to 4 products |
 | GET | `/api/products/:slug` | no | Product with offers and specs |
 | GET | `/api/products/:slug/price-history` | no | Recorded price points, up to 365 days |
 | GET | `/api/categories` | no | Categories with product counts |
 | GET | `/api/brands` | no | Brands with product counts |
+| GET | `/api/retailers` | no | Active retailers with current offers, for the retailer filter |
 | GET | `/api/deals` | no | Active, unexpired coupons |
 | GET | `/api/offers/:offerId/out` | optional | Record click, convert to a Cuelinks link with sub ID `fw<clickId>` when affiliated, else return the retailer URL |
 | GET / POST | `/api/wishlist` | yes | List or add |
@@ -81,9 +83,18 @@ Rate-limit counters are held in memory, so they apply per server process. A mult
 | GET / POST | `/api/alerts` | yes | List or create price alert |
 | DELETE | `/api/alerts/:id` | yes | Delete alert by alert id |
 | GET / PUT | `/api/preferences` | yes | Currency, country, email opt-in |
-| GET | `/api/assistant/status` | no | Whether an AI provider is connected |
-| POST | `/api/assistant/query` | no | 501 until a provider is connected |
+| GET | `/api/assistant/status` | no | Whether the assistant is connected, and which provider and model |
+| POST | `/api/assistant/query` | no | Grounded answer from Gemini with verified product cards (501 without `GEMINI_API_KEY`; daily cap; price check) |
 | POST | `/api/contact` | no | Queue a contact message |
+| POST | `/api/auth/verify-email` | no | Confirm email with a one-time token |
+| POST | `/api/auth/resend-verification` | yes | Send a new confirmation link |
+| POST | `/api/auth/forgot-password` | no | Request a reset link (same answer for any email) |
+| POST | `/api/auth/reset-password` | no | Set a new password with a one-time token; signs out every session |
+| GET | `/api/account/export` | yes | Download account data (JSON) |
+| DELETE | `/api/account` | yes | Delete the account (password required) |
+| POST | `/api/notifications/unsubscribe` | signed link | Stop price alert emails |
+| GET | `/api/markets` | no | Supported shopping countries and their currencies |
+| GET | `/api/rates` | no | Latest ECB reference rates for estimates (null when older than 7 days) |
 | POST / GET | `/api/webhooks/cuelinks/transactions` | shared secret | Cuelinks transaction postback (404 until `CUELINKS_WEBHOOK_SECRET` is set; CSRF-exempt) |
 
 ## Data rules
@@ -101,6 +112,7 @@ Rate-limit counters are held in memory, so they apply per server process. A mult
 
 - Passwords: bcrypt, 12 rounds. Must be 8 to 72 bytes (bcrypt ignores anything after byte 72, so longer values are rejected rather than truncated).
 - Unknown emails: login runs a bcrypt comparison against a hash generated at startup with the same cost, so timing does not reveal whether an email exists.
+- Sessions carry `users.session_version`; raising it (password reset, deletion) invalidates every session at once.
 - Sessions: JWT (HS256, 2 hours by default) in an httpOnly, SameSite=Strict cookie. `Secure` in production. `JWT_EXPIRES_IN` (for example `2h`) sets both the token and the cookie lifetime; an unparseable value stops startup.
 - Click records store an HMAC of the visitor IP (key derived from `JWT_SECRET`), never the IP itself or a plain hash that could be reversed.
 - `npm run check:env` (in `server/`) reports configuration and database readiness without printing secret values or writing to the database.
@@ -113,7 +125,7 @@ Rate-limit counters are held in memory, so they apply per server process. A mult
 
 Known residual risks (accepted for now, to revisit before launch):
 
-- Logout clears the cookie but cannot revoke a JWT that was already copied. The token stays valid until it expires (2 hours). A server-side session store would close this.
+- Logout clears this browser's cookie only. A copied token stays valid until it expires (2 hours) unless the password is reset or the account deleted, which revokes every session.
 - Rate limits are per IP only. There is no per-account lockout.
 - Registration reveals whether an email is already registered (409). This is a common trade-off for signup forms.
 - The CSRF cookie is not signed. A compromised sibling subdomain could set it. Restrict cookies to one origin when deploying.

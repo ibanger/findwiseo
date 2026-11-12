@@ -24,15 +24,17 @@ jobs:
           cache-dependency-path: |
             server/package-lock.json
             client/package-lock.json
-      - name: Server tests
+      - name: Server tests and dependency audit
         working-directory: server
         run: |
           npm ci --ignore-scripts
+          npm audit --audit-level=high
           npm test
       - name: Client tests and production build
         working-directory: client
         run: |
           npm ci --ignore-scripts
+          npm audit --audit-level=high
           npm test
           npm run build
 

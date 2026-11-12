@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, formatPrice, MARKET_CURRENCY } from '../lib/api.js';
+import { api, formatPrice } from '../lib/api.js';
 import { useAuth } from '../lib/AuthContext.jsx';
 
 export default function Dashboard() {
@@ -29,6 +29,11 @@ export default function Dashboard() {
         <p className="eyebrow">Dashboard</p>
         <h1>Hello, {user?.displayName}</h1>
         {error ? <p className="error">{error}</p> : null}
+        {user && !user.emailVerified ? (
+          <p className="notice" role="status">
+            Please confirm your email address: price alerts are only emailed to confirmed addresses. <Link to="/profile">Resend the link</Link>.
+          </p>
+        ) : null}
 
         <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))' }}>
           <div className="card">
@@ -60,8 +65,7 @@ export default function Dashboard() {
                 {alerts.map((a) => (
                   <tr key={a.id}>
                     <td><Link to={`/product/${a.productSlug}`}>{a.productName}</Link></td>
-                    {/* Alerts are created in the market currency; a per-alert currency column arrives with Phase 6. */}
-                    <td>{formatPrice(a.targetPriceCents, MARKET_CURRENCY)}</td>
+                    <td>{formatPrice(a.targetPriceCents, a.currency)}</td>
                     <td><button className="btn btn--ghost btn--small" onClick={() => removeAlert(a.id)}>Delete</button></td>
                   </tr>
                 ))}

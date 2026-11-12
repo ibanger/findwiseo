@@ -33,6 +33,17 @@ export const contactLimiter = rateLimit({
   message: { error: { message: 'Too many messages. Try again later.' } },
 });
 
+// Per-account limit on failed logins, on top of the per-IP limit below: 10 failed attempts per email per 15 minutes,
+// so spreading guesses across many IP addresses does not help. Successful logins do not count.
+export const loginAccountLimiter = rateLimit({
+  ...standard,
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  skipSuccessfulRequests: true,
+  keyGenerator: (req) => `login:${String(req.body?.email || '').trim().toLowerCase().slice(0, 255)}`,
+  message: { error: { message: 'Too many failed attempts for this account. Try again in 15 minutes or reset your password.' } },
+});
+
 // Tight limit on login/register to slow credential stuffing.
 export const authLimiter = rateLimit({
   ...standard,

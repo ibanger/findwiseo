@@ -49,7 +49,7 @@ export async function removeFromWishlist(userId, productId) {
 
 export async function listAlerts(userId) {
   const rows = await query(
-    `SELECT a.id, a.target_price_cents, a.is_active, a.created_at,
+    `SELECT a.id, a.target_price_cents, a.currency, a.is_active, a.created_at, a.last_notified_at, a.last_notified_price_cents,
             p.id AS product_id, p.slug, p.name
      FROM price_alerts a
      JOIN products p ON p.id = a.product_id
@@ -63,17 +63,20 @@ export async function listAlerts(userId) {
     productSlug: row.slug,
     productName: row.name,
     targetPriceCents: Number(row.target_price_cents),
+    currency: row.currency,
     isActive: Boolean(row.is_active),
+    lastNotifiedAt: row.last_notified_at ?? null,
+    lastNotifiedPriceCents: row.last_notified_price_cents === null || row.last_notified_price_cents === undefined ? null : Number(row.last_notified_price_cents),
     createdAt: row.created_at,
   }));
 }
 
-export async function createAlert(userId, productId, targetPriceCents) {
+export async function createAlert(userId, productId, targetPriceCents, currency = env.market.currency) {
   const product = await query('SELECT id FROM products WHERE id = ? LIMIT 1', [productId]);
   if (!product[0]) throw notFound('Product not found');
   const result = await query(
-    'INSERT INTO price_alerts (user_id, product_id, target_price_cents) VALUES (?, ?, ?)',
-    [userId, productId, targetPriceCents],
+    'INSERT INTO price_alerts (user_id, product_id, target_price_cents, currency) VALUES (?, ?, ?, ?)',
+    [userId, productId, targetPriceCents, currency],
   );
   return { id: Number(result.insertId) };
 }

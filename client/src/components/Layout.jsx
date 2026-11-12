@@ -3,6 +3,7 @@ import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from '../lib/AuthContext.jsx';
 import { getRouteMeta, setPageMeta } from '../lib/seo.js';
 import ErrorBoundary from './ErrorBoundary.jsx';
+import MarketSelector from './MarketSelector.jsx';
 
 export function Wordmark() {
   return (
@@ -41,6 +42,7 @@ function Header() {
           <NavLink to="/deals">Deals</NavLink>
           <NavLink to="/price-tracking">Price tracking</NavLink>
           <NavLink to="/assistant">Assistant</NavLink>
+          <MarketSelector />
           {user ? (
             <>
               <NavLink to="/wishlist">Wishlist</NavLink>

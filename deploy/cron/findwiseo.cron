@@ -1,0 +1,16 @@
+# /etc/cron.d/findwiseo  (runs as the findwiseo user; output goes to the system log)
+SHELL=/bin/bash
+PATH=/usr/local/bin:/usr/bin:/bin
+ENV=/srv/findwiseo/shared/server.env
+APP=/srv/findwiseo/current/server
+
+# Authorised product feeds every 6 hours (keeps prices inside OFFER_MAX_AGE_HOURS), then price alerts.
+15 */6 * * *  findwiseo  cd $APP && set -a && . $ENV && set +a && npm run -s sync:feeds -- --commit && npm run -s jobs -- alerts
+# Send queued emails.
+*/5 * * * *   findwiseo  cd $APP && set -a && . $ENV && set +a && npm run -s jobs -- notifications
+# ECB reference rates, working days after the 16:00 CET publication.
+30 17 * * 1-5 findwiseo  cd $APP && set -a && . $ENV && set +a && npm run -s jobs -- rates
+# Cuelinks campaigns, offers and transactions.
+5 * * * *     findwiseo  cd $APP && set -a && . $ENV && set +a && npm run -s cuelinks -- sync-all
+# Nightly database backup at 02:30 server time.
+30 2 * * *    findwiseo  /srv/findwiseo/current/deploy/backup/backup-mysql.sh

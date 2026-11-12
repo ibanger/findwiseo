@@ -22,3 +22,10 @@ client/public/sitemap.xml
 
 # Authorised feed configuration (feed URLs and mappings). Copy from feeds.config.example.json.
 server/feeds.config.json
+
+# Database credentials files and dumps (never in Git). Migrations (*.sql) stay tracked.
+*.my.cnf
+*.sql.gz
+*.sql.gz.sha256
+*.dump
+backups/

@@ -1,29 +1,37 @@
+import { lazy, Suspense } from 'react';
 import { Route, Routes } from 'react-router-dom';
 import Layout from './components/Layout.jsx';
 import RequireAuth from './components/RequireAuth.jsx';
 import Home from './pages/Home.jsx';
-import Discovery from './pages/Discovery.jsx';
-import Search from './pages/Search.jsx';
-import ProductDetail from './pages/ProductDetail.jsx';
-import Assistant from './pages/Assistant.jsx';
-import Compare from './pages/Compare.jsx';
-import Deals from './pages/Deals.jsx';
-import PriceTracking from './pages/PriceTracking.jsx';
-import Wishlist from './pages/Wishlist.jsx';
-import Login from './pages/Login.jsx';
-import Register from './pages/Register.jsx';
-import Dashboard from './pages/Dashboard.jsx';
-import Profile from './pages/Profile.jsx';
-import About from './pages/About.jsx';
-import Contact from './pages/Contact.jsx';
-import Privacy from './pages/Privacy.jsx';
-import Terms from './pages/Terms.jsx';
-import AffiliateDisclosure from './pages/AffiliateDisclosure.jsx';
 import NotFound from './pages/NotFound.jsx';
 import ErrorBoundary from './components/ErrorBoundary.jsx';
 
+const Discovery = lazy(() => import('./pages/Discovery.jsx'));
+const Search = lazy(() => import('./pages/Search.jsx'));
+const ProductDetail = lazy(() => import('./pages/ProductDetail.jsx'));
+const Assistant = lazy(() => import('./pages/Assistant.jsx'));
+const Compare = lazy(() => import('./pages/Compare.jsx'));
+const Deals = lazy(() => import('./pages/Deals.jsx'));
+const PriceTracking = lazy(() => import('./pages/PriceTracking.jsx'));
+const Wishlist = lazy(() => import('./pages/Wishlist.jsx'));
+const Login = lazy(() => import('./pages/Login.jsx'));
+const Register = lazy(() => import('./pages/Register.jsx'));
+const Dashboard = lazy(() => import('./pages/Dashboard.jsx'));
+const Profile = lazy(() => import('./pages/Profile.jsx'));
+const About = lazy(() => import('./pages/About.jsx'));
+const Contact = lazy(() => import('./pages/Contact.jsx'));
+const Privacy = lazy(() => import('./pages/Privacy.jsx'));
+const Terms = lazy(() => import('./pages/Terms.jsx'));
+const AffiliateDisclosure = lazy(() => import('./pages/AffiliateDisclosure.jsx'));
+const VerifyEmail = lazy(() => import('./pages/VerifyEmail.jsx'));
+const ForgotPassword = lazy(() => import('./pages/ForgotPassword.jsx'));
+const ResetPassword = lazy(() => import('./pages/ResetPassword.jsx'));
+const Unsubscribe = lazy(() => import('./pages/Unsubscribe.jsx'));
+
 export default function App() {
+  // Pages other than the home page load on first visit, so the first screen downloads less JavaScript.
   return (
+    <Suspense fallback={<div className="container section"><p className="muted">Loading…</p></div>}>
     <Routes>
       <Route element={<Layout />}>
         <Route index element={<Home />} />
@@ -37,6 +45,10 @@ export default function App() {
         <Route path="price-tracking" element={<PriceTracking />} />
         <Route path="login" element={<Login />} />
         <Route path="register" element={<Register />} />
+        <Route path="verify-email" element={<VerifyEmail />} />
+        <Route path="forgot-password" element={<ForgotPassword />} />
+        <Route path="reset-password" element={<ResetPassword />} />
+        <Route path="unsubscribe" element={<Unsubscribe />} />
         <Route path="about" element={<About />} />
         <Route path="contact" element={<Contact />} />
         <Route path="privacy" element={<Privacy />} />
@@ -50,5 +62,6 @@ export default function App() {
         <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>
+    </Suspense>
   );
 }

@@ -1,10 +1,13 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { api, formatPrice, formatCheckedAt, MARKET_CURRENCY } from '../lib/api.js';
+import { api, formatPrice, formatCheckedAt } from '../lib/api.js';
+import { useMarket } from '../lib/MarketContext.jsx';
+import PriceEstimate from '../components/PriceEstimate.jsx';
 import { useAuth } from '../lib/AuthContext.jsx';
 import { setPageMeta } from '../lib/seo.js';
 import { addToCompare, getCompareIds, onCompareChange } from '../lib/compareTray.js';
 import PriceHistoryChart from '../components/PriceHistoryChart.jsx';
+import PriceAlertForm from '../components/PriceAlertForm.jsx';
 
 export default function ProductDetail() {
   const { slug } = useParams();
@@ -14,6 +17,7 @@ export default function ProductDetail() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [compareIds, setCompareIds] = useState(() => getCompareIds());
+  const { country, currency: MARKET_CURRENCY, markets } = useMarket();
 
   useEffect(() => onCompareChange(() => setCompareIds(getCompareIds())), []);
 
@@ -22,9 +26,9 @@ export default function ProductDetail() {
     setHistory(null);
     setError('');
     setNotice('');
-    api(`/api/products/${encodeURIComponent(slug)}`).then((d) => setProduct(d.product)).catch((e) => setError(e.message));
+    api(`/api/products/${encodeURIComponent(slug)}`, { query: { country } }).then((d) => setProduct(d.product)).catch((e) => setError(e.message));
     api(`/api/products/${encodeURIComponent(slug)}/price-history`, { query: { days: 90 } }).then(setHistory).catch(() => setHistory(null));
-  }, [slug]);
+  }, [slug, country]);
 
   useEffect(() => {
     if (!product) return;
@@ -83,7 +87,7 @@ export default function ProductDetail() {
           {offers.map((o) => (
             <tr key={o.id}>
               <td>{o.retailer.name}</td>
-              <td className="price">{formatPrice(o.priceCents, o.currency)}</td>
+              <td className="price">{formatPrice(o.priceCents, o.currency)}<PriceEstimate cents={o.priceCents} currency={o.currency} /></td>
               <td>{o.inStock ? 'In stock' : 'Out of stock'}</td>
               <td className="muted" style={{ fontSize: '0.875rem' }}>{formatCheckedAt(o.lastCheckedAt)}</td>
               <td><button className="btn btn--small" onClick={() => openOffer(o.id)}>View offer</button></td>
@@ -100,7 +104,7 @@ export default function ProductDetail() {
         <nav className="muted" style={{ fontSize: '0.9rem' }} aria-label="Breadcrumb">
           <Link to="/discover">Discover</Link>{product.category ? <> / <Link to={`/discover/${product.category.slug}`}>{product.category.name}</Link></> : null}
         </nav>
-        <div className="product-head">
+        <div className={`product-head${product.imageUrl ? '' : ' product-head--no-image'}`}>
           {product.imageUrl ? (
             <img className="product-head__image" src={product.imageUrl} alt={product.name} referrerPolicy="no-referrer" />
           ) : null}
@@ -116,17 +120,23 @@ export default function ProductDetail() {
                 : <button className="btn btn--ghost" onClick={compare}>Add to compare</button>}
             </div>
             {notice ? <p className="notice" role="status">{notice}</p> : null}
+            <PriceAlertForm
+              productId={product.id}
+              signedIn={Boolean(user)}
+              emailVerified={Boolean(user?.emailVerified)}
+              bestOffer={product.offers.find((o) => o.inStock && o.currency === MARKET_CURRENCY) || null}
+            />
           </div>
         </div>
 
         <h2>Offers</h2>
         <p className="muted" style={{ fontSize: '0.875rem', margin: 0 }}>
           Prices come from authorised retailer data and are shown only if they were checked in the last {product.offerMaxAgeHours} hours.
-          Always confirm the price on the retailer's site before you buy. Some retailer links are affiliate links: we may earn a commission.
+          Always confirm the price on the retailer's site before you buy. Some retailer links are affiliate links: we may earn a commission.{' '}
           <Link to="/affiliate-disclosure">Affiliate disclosure</Link>.
         </p>
         {product.offers.length === 0 ? (
-          <div className="empty"><p>No current retailer offers for this product.</p></div>
+          <div className="empty"><p>No current offers for this product from retailers selling to {markets.find((m) => m.code === country)?.name || country}.</p></div>
         ) : (
           <>
             {marketOffers.length ? offerTable(marketOffers) : null}

@@ -37,6 +37,10 @@ export function buildRobots(siteUrl) {
     'Disallow: /wishlist',
     'Disallow: /dashboard',
     'Disallow: /profile',
+    'Disallow: /verify-email',
+    'Disallow: /forgot-password',
+    'Disallow: /reset-password',
+    'Disallow: /unsubscribe',
     'Allow: /',
   ];
   if (siteUrl) {
