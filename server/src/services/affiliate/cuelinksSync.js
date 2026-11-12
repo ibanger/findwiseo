@@ -169,6 +169,10 @@ export async function syncOffers({ client, run = defaultQuery } = {}) {
           source, external_id, offer_type, tracking_url, last_synced_at)
        VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, NOW()) AS new
        ON DUPLICATE KEY UPDATE
+         verification_status = IF(coupons.verification_status = 'verified'
+           AND NOT (coupons.code <=> new.code AND coupons.description <=> new.description
+                    AND coupons.starts_at <=> new.starts_at AND coupons.expires_at <=> new.expires_at),
+           'unverified', coupons.verification_status),
          retailer_id = new.retailer_id, code = new.code, description = new.description,
          discount_text = new.discount_text, starts_at = new.starts_at, expires_at = new.expires_at, is_active = 1,
          offer_type = new.offer_type, tracking_url = new.tracking_url, last_synced_at = new.last_synced_at`,

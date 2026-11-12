@@ -39,6 +39,10 @@ export async function callback(req, res) {
     const idToken = await exchangeCode({ code: req.query.code, verifier: stored.v });
     const claims = await verifyIdToken(idToken, { nonce: stored.n });
     const { user, outcome } = await resolveGoogleUser(claims);
+    if (user.suspended) {
+      log('warn', 'google sign-in refused', { reqId: req.id, code: 'account_suspended', userId: user.id });
+      return fail('account_suspended');
+    }
     res.cookie(AUTH_COOKIE, signSession(user), sessionCookieOptions());
     // Outcome only: no email, sub, code or token in logs.
     log('info', 'google sign-in', { reqId: req.id, outcome, userId: user.id });

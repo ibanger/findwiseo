@@ -10,7 +10,7 @@ const results = [];
 const report = (status, label, detail = '') => results.push({ status, label, detail });
 
 // Settings that hold secrets are reported as set/missing only.
-const SECRET_SETTINGS = ['DB_PASSWORD', 'JWT_SECRET', 'CUELINKS_API_KEY', 'CUELINKS_WEBHOOK_SECRET', 'GEMINI_API_KEY', 'AI_API_KEY', 'SMTP_PASSWORD'];
+const SECRET_SETTINGS = ['DB_PASSWORD', 'JWT_SECRET', 'ADMIN_JWT_SECRET', 'CUELINKS_API_KEY', 'CUELINKS_WEBHOOK_SECRET', 'GEMINI_API_KEY', 'AI_API_KEY', 'SMTP_PASSWORD'];
 const PLAIN_SETTINGS = ['NODE_ENV', 'PORT', 'CLIENT_ORIGIN', 'DB_HOST', 'DB_PORT', 'DB_USER', 'DB_NAME', 'DEFAULT_CURRENCY', 'DEFAULT_COUNTRY', 'OFFER_MAX_AGE_HOURS', 'CUELINKS_CHANNEL_ID', 'APP_URL', 'MAIL_TRANSPORT', 'MAIL_FROM', 'CONTACT_INBOX', 'SMTP_HOST'];
 
 async function main() {

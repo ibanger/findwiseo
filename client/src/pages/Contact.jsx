@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../lib/api.js';
 import { CompanyIdentity } from '../components/LegalDraft.jsx';
 import { BRAND } from '../lib/company.js';
-import { CONTACT_TOPICS, MESSAGE_LIMIT, initialTopic, topicPrefix } from '../lib/contactTopics.js';
+import { CONTACT_TOPICS, MESSAGE_LIMIT, initialTopic } from '../lib/contactTopics.js';
 
 
 export default function Contact() {
@@ -13,15 +13,13 @@ export default function Contact() {
   const [busy, setBusy] = useState(false);
 
   const change = (key) => (e) => setValues({ ...values, [key]: e.target.value });
-  const maxMessage = MESSAGE_LIMIT - topicPrefix(values.topic).length;
 
   const submit = async (e) => {
     e.preventDefault();
     setBusy(true);
     setStatus({ type: '', text: '' });
     try {
-      const body = { name: values.name, email: values.email, message: topicPrefix(values.topic) + values.message };
-      const data = await api('/api/contact', { method: 'POST', body });
+      const data = await api('/api/contact', { method: 'POST', body: values });
       setStatus({ type: 'notice', text: data.message });
       setValues({ ...values, name: '', email: '', message: '' });
     } catch (err) {
@@ -55,7 +53,7 @@ export default function Contact() {
             </div>
             <div className="field">
               <label htmlFor="cmsg">Message</label>
-              <textarea id="cmsg" className="textarea" value={values.message} onChange={change('message')} required minLength={10} maxLength={maxMessage} />
+              <textarea id="cmsg" className="textarea" value={values.message} onChange={change('message')} required minLength={10} maxLength={MESSAGE_LIMIT} />
             </div>
             <div><button className="btn" type="submit" disabled={busy}>{busy ? 'Sending…' : 'Send message'}</button></div>
             {status.text ? <p className={status.type === 'error' ? 'error' : 'notice'} role="status">{status.text}</p> : null}

@@ -90,9 +90,12 @@ export const preferencesSchema = z.object({
   emailNotifications: z.boolean().optional(),
 });
 
+export const CONTACT_TOPICS = ['general', 'partnership', 'privacy', 'grievance', 'legal'];
+
 export const contactSchema = z.object({
   name: z.string().trim().min(1).max(120),
   email,
+  topic: z.enum(CONTACT_TOPICS).default('general'),
   message: z.string().trim().min(10).max(3000),
 });
 

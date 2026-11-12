@@ -1,7 +1,8 @@
+import { withTransaction } from '../db/pool.js';
 import { getWishlist, addToWishlist, removeFromWishlist, listAlerts, createAlert, deleteAlert, getPreferences, updatePreferences, listActiveCoupons } from '../services/userDataService.js';
 import { recordOfferClick } from '../services/clickService.js';
 import { answerShoppingQuestion, assistantStatus as readAssistantStatus } from '../services/assistantService.js';
-import { queueContactMessage } from '../services/notificationService.js';
+import { createSupportTicket } from '../services/notificationService.js';
 
 export async function wishlist(req, res) {
   res.json({ items: await getWishlist(req.user.id) });
@@ -63,6 +64,6 @@ export async function assistantQuery(req, res) {
 }
 
 export async function contact(req, res) {
-  await queueContactMessage(req.body);
-  res.status(202).json({ ok: true, message: 'Thanks, we received your message.' });
+  const ticketId = await createSupportTicket({ ...req.body, userId: req.user?.id ?? null }, withTransaction);
+  res.status(202).json({ ok: true, reference: ticketId, message: `Thanks, we received your message. Your reference is #${ticketId}.` });
 }

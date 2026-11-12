@@ -68,6 +68,10 @@ async function dropAllTables() {
 }
 
 async function cleanupTestRows() {
+  await query("DELETE FROM support_tickets WHERE email LIKE '%@integration-test.invalid'");
+  await query("DELETE FROM coupons WHERE description LIKE 'TEST ONLY%'");
+  await query("DELETE FROM admin_audit_log WHERE admin_id IN (SELECT id FROM admin_users WHERE email LIKE '%@integration-test.invalid') OR admin_id IS NULL");
+  await query("DELETE FROM admin_users WHERE email LIKE '%@integration-test.invalid'");
   await query("DELETE FROM products WHERE slug LIKE 'test-only-%'");
   await query("DELETE FROM retailers WHERE slug LIKE 'test-only-%'");
   await query("DELETE FROM categories WHERE slug LIKE 'test-only-%'");
@@ -1058,4 +1062,179 @@ test('a Google-only account is deleted by typing DELETE within 15 minutes of sig
   assert.equal((await del({ confirm: 'delete' })).status, 400, 'exact word required');
   assert.equal((await del({ confirm: 'DELETE' })).status, 204);
   assert.equal(await authService.getUserById(r.me.id), null);
+});
+
+// ---------- Phase 9: admin panel, support tickets, coupon verification, account status ----------
+
+const adminService = await import('../src/services/admin/adminService.js');
+const adminAuth = await import('../src/services/admin/adminAuth.js');
+
+let aServer;
+let aBase;
+const ADMIN_PW = 'test-only-admin-password-9';
+
+async function adminClient(email, password = ADMIN_PW) {
+  const c = await fetch(`${aBase}/api/csrf`);
+  const csrfCookie = c.headers.getSetCookie().find((x) => x.startsWith('fw_csrf=')).split(';')[0];
+  const token = (await c.json()).csrfToken;
+  const login = await fetch(`${aBase}/api/admin/auth/login`, {
+    method: 'POST', headers: { Cookie: csrfCookie, 'X-CSRF-Token': token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password }),
+  });
+  const setCookie = login.headers.getSetCookie().find((x) => x.startsWith(`${adminAuth.ADMIN_COOKIE}=`));
+  const cookie = `${csrfCookie}; ${setCookie ? setCookie.split(';')[0] : ''}`;
+  const call = (method, path, body) => fetch(`${aBase}/api/admin${path}`, {
+    method, headers: { Cookie: cookie, 'X-CSRF-Token': token, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined,
+  });
+  return { login, setCookie, call, csrfCookie, token };
+}
+
+test('admin: start a server for the admin API checks', { skip }, async () => {
+  aServer = createApp().listen(0, '127.0.0.1');
+  await new Promise((r) => aServer.once('listening', r));
+  aBase = `http://127.0.0.1:${aServer.address().port}`;
+});
+
+test('admin: migration 009 adds its tables and keeps existing rows unchanged in meaning', { skip }, async () => {
+  for (const t of ['admin_users', 'admin_audit_log', 'support_tickets', 'support_ticket_notes']) {
+    assert.equal((await query('SELECT COUNT(*) AS n FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?', [t]))[0].n, 1, t);
+  }
+  const [userDefault] = await query("SELECT column_default AS d FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'users' AND column_name = 'status'");
+  assert.equal(userDefault.d, 'active');
+  const [couponDefault] = await query("SELECT column_default AS d FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'coupons' AND column_name = 'verification_status'");
+  assert.equal(couponDefault.d, 'unverified');
+});
+
+test('admin: the first super admin is created with a bcrypt hash and an audit row; signing in sets a strict cookie scoped to /api/admin', { skip }, async () => {
+  const id = await withTransaction(({ query: q }) => adminService.createAdmin({ email: 'root@integration-test.invalid', displayName: 'TEST ONLY Root', role: 'super_admin', password: ADMIN_PW }, null, q));
+  const [row] = await query('SELECT password_hash FROM admin_users WHERE id = ?', [id]);
+  assert.match(row.password_hash, /^\$2[aby]\$12\$/);
+  assert.ok(!row.password_hash.includes(ADMIN_PW));
+  const { login, setCookie, call } = await adminClient('root@integration-test.invalid');
+  assert.equal(login.status, 200);
+  assert.match(setCookie, /HttpOnly/);
+  assert.match(setCookie, /SameSite=Strict/);
+  assert.match(setCookie, /Path=\/api\/admin/);
+  assert.equal((await (await call('GET', '/auth/me')).json()).admin.role, 'super_admin');
+  const audit = await query("SELECT action FROM admin_audit_log WHERE admin_id = ? ORDER BY id", [id]);
+  assert.deepEqual(audit.map((a) => a.action), ['admin.login']);
+  assert.deepEqual((await query("SELECT action FROM admin_audit_log WHERE action = 'admin.create' AND target_id = ?", [String(id)])).map((a) => a.action), ['admin.create']);
+});
+
+test('admin: privilege guards — no self-change, and the last active super admin cannot be demoted or deactivated', { skip }, async () => {
+  const root = await adminClient('root@integration-test.invalid');
+  const created = await root.call('POST', '/admins', { email: 'support9@integration-test.invalid', displayName: 'TEST ONLY Support', role: 'support_agent', password: ADMIN_PW });
+  assert.equal(created.status, 201);
+  const rootId = (await (await root.call('GET', '/auth/me')).json()).admin.id;
+  assert.equal((await root.call('PATCH', `/admins/${rootId}`, { role: 'analyst' })).status, 403, 'own role');
+
+  const second = await root.call('POST', '/admins', { email: 'root2@integration-test.invalid', displayName: 'TEST ONLY Root 2', role: 'super_admin', password: ADMIN_PW });
+  const secondId = (await second.json()).id;
+  const root2 = await adminClient('root2@integration-test.invalid');
+  // Two super admins: demoting one is allowed, and signs that admin out at once.
+  assert.equal((await root.call('PATCH', `/admins/${secondId}`, { role: 'analyst' })).status, 200);
+  assert.equal((await root2.call('GET', '/auth/me')).status, 401, 'session version raised');
+  // Now root is the last super admin: another super admin would be needed to demote it, and none exists.
+  const [{ n }] = await query("SELECT COUNT(*) AS n FROM admin_users WHERE role = 'super_admin' AND is_active = 1 AND email LIKE '%@integration-test.invalid'");
+  assert.equal(Number(n), 1);
+  await assert.rejects(adminService.updateAdmin(rootId, { isActive: false }, { id: secondId, ipHash: null }), /at least one active super admin/);
+});
+
+test('contact form: a message becomes a support ticket with its topic, plus one inbox email, and returns a reference', { skip }, async () => {
+  const c = await fetch(`${aBase}/api/csrf`);
+  const cookie = c.headers.getSetCookie().find((x) => x.startsWith('fw_csrf=')).split(';')[0];
+  const token = (await c.json()).csrfToken;
+  const res = await fetch(`${aBase}/api/contact`, {
+    method: 'POST', headers: { Cookie: cookie, 'X-CSRF-Token': token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'TEST ONLY Person', email: 'person9@integration-test.invalid', topic: 'grievance', message: 'TEST ONLY grievance about a listing' }),
+  });
+  assert.equal(res.status, 202);
+  const { reference } = await res.json();
+  const [ticket] = await query('SELECT topic, status, email FROM support_tickets WHERE id = ?', [reference]);
+  assert.deepEqual({ ...ticket }, { topic: 'grievance', status: 'open', email: 'person9@integration-test.invalid' });
+  const mail = await query("SELECT subject FROM notification_outbox WHERE channel = 'contact-form' AND subject LIKE ?", [`[#${reference}]%`]);
+  assert.equal(mail.length, 1);
+  assert.match(mail[0].subject, /Grievance: contact from TEST ONLY Person/);
+});
+
+test('admin: a support agent works a ticket (status, note); every change is audited; an analyst cannot see tickets', { skip }, async () => {
+  const [{ id }] = await query("SELECT id FROM support_tickets WHERE email = 'person9@integration-test.invalid'");
+  const support = await adminClient('support9@integration-test.invalid');
+  const list = await (await support.call('GET', '/tickets?topic=grievance')).json();
+  assert.ok(list.items.some((t) => t.id === Number(id)));
+  assert.equal((await support.call('PATCH', `/tickets/${id}`, { status: 'in_progress' })).status, 200);
+  const noted = await (await support.call('POST', `/tickets/${id}/notes`, { note: 'TEST ONLY called the retailer' })).json();
+  assert.equal(noted.notes.length, 1);
+  const resolved = await (await support.call('PATCH', `/tickets/${id}`, { status: 'resolved' })).json();
+  assert.ok(resolved.resolvedAt);
+  const actions = (await query("SELECT action FROM admin_audit_log WHERE target_type = 'ticket' AND target_id = ? ORDER BY id", [String(id)])).map((r) => r.action);
+  assert.deepEqual(actions, ['ticket.update', 'ticket.note', 'ticket.update']);
+  assert.equal((await support.call('PATCH', '/coupons/1', { verificationStatus: 'verified' })).status, 403);
+  const analyst = await adminClient('root2@integration-test.invalid'); // demoted to analyst above
+  assert.equal((await analyst.call('GET', '/tickets')).status, 403);
+});
+
+test('coupons: verified is shown publicly; rejected is hidden and survives a sync; a changed network coupon loses "verified"', { skip }, async () => {
+  await query("INSERT INTO retailers (slug, name, website_url) VALUES ('test-only-coupon-shop', 'TEST ONLY Coupon Shop', 'https://coupon-shop.invalid')");
+  const retailerId = (await query("SELECT id FROM retailers WHERE slug = 'test-only-coupon-shop'"))[0].id;
+  const add = (ext, code) => query(
+    `INSERT INTO coupons (retailer_id, code, description, discount_text, is_active, source, external_id, last_synced_at)
+     VALUES (?, ?, ?, 'TEST ONLY 10%', 1, 'cuelinks', ?, NOW())`, [retailerId, code, `TEST ONLY coupon ${ext}`, ext]);
+  const a = (await add('t9-a', 'SAVE10')).insertId;
+  const b = (await add('t9-b', 'SAVE20')).insertId;
+  const root = await adminClient('root@integration-test.invalid');
+  assert.equal((await root.call('PATCH', `/coupons/${a}`, { verificationStatus: 'verified' })).status, 200);
+  assert.equal((await root.call('PATCH', `/coupons/${b}`, { verificationStatus: 'rejected' })).status, 200);
+
+  let publicList = await userData.listActiveCoupons();
+  assert.equal(publicList.find((c) => c.id === Number(a)).verified, true);
+  assert.equal(publicList.find((c) => c.id === Number(b)), undefined, 'rejected coupons are hidden');
+
+  // Same upsert the Cuelinks sync uses: unchanged content keeps "verified"; a new code resets it; rejected stays rejected.
+  const upsert = (ext, code) => query(
+    `INSERT INTO coupons (retailer_id, code, description, discount_text, starts_at, expires_at, is_active, source, external_id, offer_type, tracking_url, last_synced_at)
+     VALUES (?, ?, ?, 'TEST ONLY 10%', NULL, NULL, 1, 'cuelinks', ?, NULL, NULL, NOW()) AS new
+     ON DUPLICATE KEY UPDATE
+       verification_status = IF(coupons.verification_status = 'verified'
+         AND NOT (coupons.code <=> new.code AND coupons.description <=> new.description
+                  AND coupons.starts_at <=> new.starts_at AND coupons.expires_at <=> new.expires_at),
+         'unverified', coupons.verification_status),
+       code = new.code, description = new.description, is_active = 1, last_synced_at = new.last_synced_at`,
+    [retailerId, code, `TEST ONLY coupon ${ext}`, ext]);
+  await upsert('t9-a', 'SAVE10');
+  assert.equal((await query('SELECT verification_status AS v FROM coupons WHERE id = ?', [a]))[0].v, 'verified');
+  await upsert('t9-a', 'SAVE15');
+  assert.equal((await query('SELECT verification_status AS v FROM coupons WHERE id = ?', [a]))[0].v, 'unverified');
+  await upsert('t9-b', 'SAVE25');
+  assert.equal((await query('SELECT verification_status AS v FROM coupons WHERE id = ?', [b]))[0].v, 'rejected');
+  publicList = await userData.listActiveCoupons();
+  assert.equal(publicList.find((c) => c.id === Number(b)), undefined);
+  assert.ok(fs.readFileSync(path.join(serverRoot, 'src/services/affiliate/cuelinksSync.js'), 'utf8').includes("'unverified', coupons.verification_status)"),
+    'the sync upsert uses the same verification rule as this test');
+});
+
+test('accounts: suspending signs the user out everywhere and blocks password sign-in; reactivating restores sign-in', { skip }, async () => {
+  const user = await authService.registerUser({ email: 'suspend9@integration-test.invalid', password: 'correct-horse-9', displayName: 'TEST ONLY Suspend' });
+  assert.equal(await sessionStore.currentVersion(user.id), 0);
+  const root = await adminClient('root@integration-test.invalid');
+  assert.equal((await (await root.call('PATCH', `/users/${user.id}/status`, { status: 'suspended' })).json()).status, 'suspended');
+  assert.equal(await sessionStore.currentVersion(user.id), null, 'every session refused');
+  await assert.rejects(authService.authenticateUser({ email: 'suspend9@integration-test.invalid', password: 'correct-horse-9' }), (e) => e.status === 403);
+  await assert.rejects(authService.authenticateUser({ email: 'suspend9@integration-test.invalid', password: 'wrong-password-1' }), (e) => e.status === 401, 'wrong password still says invalid');
+  await root.call('PATCH', `/users/${user.id}/status`, { status: 'active' });
+  assert.equal((await authService.authenticateUser({ email: 'suspend9@integration-test.invalid', password: 'correct-horse-9' })).id, user.id);
+  assert.equal(await sessionStore.currentVersion(user.id), 1, 'old sessions stay invalid after reactivation');
+  const audit = (await query("SELECT action FROM admin_audit_log WHERE target_type = 'user' AND target_id = ? ORDER BY id", [String(user.id)])).map((r) => r.action);
+  assert.deepEqual(audit, ['user.suspend', 'user.reactivate']);
+});
+
+test('admin: the dashboard reports database counts only', { skip }, async () => {
+  const root = await adminClient('root@integration-test.invalid');
+  const d = await (await root.call('GET', '/dashboard')).json();
+  const [{ n }] = await query('SELECT COUNT(*) AS n FROM users');
+  assert.equal(d.users.total, Number(n));
+  assert.ok(d.support.open >= 0);
+  const integrations = await (await root.call('GET', '/integrations')).json();
+  assert.equal(JSON.stringify(integrations).includes(process.env.CUELINKS_API_KEY || 'no-key-set-here'), false);
+  aServer.close();
 });

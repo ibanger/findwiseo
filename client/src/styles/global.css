@@ -332,6 +332,10 @@ nav[aria-label="Breadcrumb"] { font-size: 0.85rem; letter-spacing: 0.02em; }
 .divider { display: flex; align-items: center; gap: 0.75rem; margin: 0; font-size: 0.85rem; color: var(--text-2); }
 .divider::before, .divider::after { content: ''; flex: 1; border-top: 1px solid var(--border); }
 
+/* Coupon checked by a person on the FINDWISEO team. Cocoa on white: 11.5:1. */
+.badge--verified { background: var(--surface); color: var(--text); border-color: var(--brand-cocoa); }
+.badge--verified::before { content: '✓ '; }
+
 /* ---------- Legal and company pages ---------- */
 .legal { max-width: 1080px; }
 .legal__head { max-width: 760px; margin-bottom: clamp(2rem, 5vw, 3rem); padding-bottom: clamp(1.5rem, 4vw, 2.25rem); border-bottom: 1px solid var(--border); }
