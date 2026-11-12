@@ -47,7 +47,8 @@ Server: `migrations/009_admin_support.sql` (new); `src/routes/admin.js` (new); `
 `.env.example`; `production.env.example`.
 Client: `src/lib/contactTopics.js`, `src/pages/{Contact,Deals}.jsx`, `src/components/GoogleButton.jsx`, `src/styles/global.css`,
 `test/legal-identity.test.mjs`.
-Admin: the whole `admin/` folder (new). Repository: `.github/workflows/ci.yml`, `docs/ADMIN.md`, `DEVELOPMENT_STATUS.md`.
+Admin: the whole `admin/` folder (new). Repository: `.github/workflows/ci.yml`, `docs/ADMIN.md`, `docs/MIGRATIONS.md` (009 backup,
+apply, check and rollback), `server/rollback/009_admin_support.down.sql` (tested), `DEVELOPMENT_STATUS.md`.
 
 ## 3. Test results (local, 12 November 2026)
 
