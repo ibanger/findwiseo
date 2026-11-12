@@ -6,7 +6,9 @@ import { isSupportedCurrency, SUPPORTED_CURRENCIES } from './currencies.js';
 // Loads server/.env using Node's built-in loader (Node 20.12+). Values already set in the real environment win.
 const serverRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const envFile = path.join(serverRoot, '.env');
-if (fs.existsSync(envFile) && typeof process.loadEnvFile === 'function') {
+// FINDWISEO_IGNORE_ENV_FILE=1 skips the file: configuration tests use it so a developer's own .env cannot change
+// what they check.
+if (process.env.FINDWISEO_IGNORE_ENV_FILE !== '1' && fs.existsSync(envFile) && typeof process.loadEnvFile === 'function') {
   process.loadEnvFile(envFile);
 }
 

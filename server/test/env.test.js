@@ -11,7 +11,8 @@ const envModule = path.resolve(here, '../src/config/env.js');
 
 // Clean environment: no inherited .env values leak into the test.
 function loadWith(vars) {
-  const base = { PATH: process.env.PATH, HOME: process.env.HOME };
+  // FINDWISEO_IGNORE_ENV_FILE keeps the developer's server/.env out of these checks.
+  const base = { PATH: process.env.PATH, HOME: process.env.HOME, FINDWISEO_IGNORE_ENV_FILE: '1' };
   const script = `import(${JSON.stringify(envModule)}).then(() => console.log('OK')).catch((e) => { console.error(e.message); process.exit(3); });`;
   const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
     env: { ...base, ...vars },
