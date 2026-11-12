@@ -80,8 +80,11 @@ test('API errors carry the status and the documented { error } message, never th
 });
 
 test('a slow API times out with a clear error', async () => {
+  // A request that never answers. AbortSignal.timeout does not keep Node running by itself (a real request's socket
+  // would), so an interval holds the event loop open until the abort fires; otherwise Node 22 ends the test early.
   const fetchImpl = (url, init) => new Promise((resolve, reject) => {
-    init.signal.addEventListener('abort', () => reject(init.signal.reason));
+    const keepAlive = setInterval(() => {}, 1000);
+    init.signal.addEventListener('abort', () => { clearInterval(keepAlive); reject(init.signal.reason); });
   });
   const client = createCuelinksClient({ apiKey: KEY, fetchImpl, timeoutMs: 50 });
   await assert.rejects(client.ping(), (e) => e.status === 0 && /timed out after 50 ms/.test(e.message));
