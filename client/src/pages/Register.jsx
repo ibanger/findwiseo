@@ -32,7 +32,7 @@ export default function Register() {
     <section className="section">
       <div className="container narrow">
         <p className="eyebrow">Create account</p>
-        <h1>Join findwiseo</h1>
+        <h1>Join FINDWISEO</h1>
         <div className="card stack">
           <GoogleButton returnTo="/dashboard" label="Sign up with Google" />
           <form className="stack" onSubmit={submit} noValidate>

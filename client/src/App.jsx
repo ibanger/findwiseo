@@ -23,6 +23,7 @@ const Contact = lazy(() => import('./pages/Contact.jsx'));
 const Privacy = lazy(() => import('./pages/Privacy.jsx'));
 const Terms = lazy(() => import('./pages/Terms.jsx'));
 const AffiliateDisclosure = lazy(() => import('./pages/AffiliateDisclosure.jsx'));
+const Grievance = lazy(() => import('./pages/Grievance.jsx'));
 const VerifyEmail = lazy(() => import('./pages/VerifyEmail.jsx'));
 const ForgotPassword = lazy(() => import('./pages/ForgotPassword.jsx'));
 const ResetPassword = lazy(() => import('./pages/ResetPassword.jsx'));
@@ -54,6 +55,7 @@ export default function App() {
         <Route path="privacy" element={<Privacy />} />
         <Route path="terms" element={<Terms />} />
         <Route path="affiliate-disclosure" element={<AffiliateDisclosure />} />
+        <Route path="grievance" element={<Grievance />} />
         <Route element={<RequireAuth />}>
           <Route path="wishlist" element={<Wishlist />} />
           <Route path="dashboard" element={<Dashboard />} />

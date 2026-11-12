@@ -34,8 +34,8 @@ test('private and legal routes are marked correctly for search engines', () => {
   assert.equal(getRouteMeta('/login').robots, 'noindex');
   assert.equal(getRouteMeta('/dashboard').robots, 'noindex');
   assert.equal(getRouteMeta('/privacy').robots, undefined);
-  assert.match(getRouteMeta('/privacy').title, /draft/);
-  assert.match(getRouteMeta('/affiliate-disclosure').title, /draft/);
+  assert.equal(getRouteMeta('/privacy').title, 'Privacy Policy | FINDWISEO');
+  assert.equal(getRouteMeta('/grievance').robots, undefined);
 });
 
 test('unknown routes get a noindex not-found title', () => {

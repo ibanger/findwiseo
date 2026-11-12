@@ -2,12 +2,13 @@ import { useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from '../lib/AuthContext.jsx';
 import { getRouteMeta, setPageMeta } from '../lib/seo.js';
+import { BRAND, LEGAL_NAME, TAGLINE, publishedFact } from '../lib/company.js';
 import ErrorBoundary from './ErrorBoundary.jsx';
 import MarketSelector from './MarketSelector.jsx';
 
 export function Wordmark() {
   return (
-    <Link to="/" className="wordmark" aria-label="findwiseo home">
+    <Link to="/" className="wordmark" aria-label="FINDWISEO home">
       findwiseo
     </Link>
   );
@@ -62,21 +63,36 @@ function Header() {
 }
 
 function Footer() {
+  const cin = publishedFact('cin');
   return (
     <footer className="site-footer">
       <div className="container">
-        <div>
-          <Wordmark />
-          <p className="muted" style={{ marginTop: '0.5rem', fontSize: '0.9rem' }}>Shop smarter. Decide better.</p>
-          <p className="muted" style={{ fontSize: '0.85rem' }}>© BLACKORIGINX PRIVATE LIMITED</p>
+        <div className="site-footer__grid">
+          <div className="site-footer__brand">
+            <Wordmark />
+            <p>{TAGLINE}</p>
+          </div>
+          <nav aria-labelledby="footer-company">
+            <p id="footer-company" className="site-footer__heading">Company</p>
+            <ul>
+              <li><Link to="/about">About Us</Link></li>
+              <li><Link to="/contact">Contact Us</Link></li>
+              <li><Link to="/grievance">Grievance / Legal Contact</Link></li>
+            </ul>
+          </nav>
+          <nav aria-labelledby="footer-legal">
+            <p id="footer-legal" className="site-footer__heading">Legal</p>
+            <ul>
+              <li><Link to="/terms">Terms &amp; Conditions</Link></li>
+              <li><Link to="/privacy">Privacy Policy</Link></li>
+              <li><Link to="/affiliate-disclosure">Affiliate Disclosure</Link></li>
+            </ul>
+          </nav>
         </div>
-        <nav aria-label="Footer">
-          <Link to="/about">About</Link>
-          <Link to="/contact">Contact</Link>
-          <Link to="/privacy">Privacy</Link>
-          <Link to="/terms">Terms</Link>
-          <Link to="/affiliate-disclosure">Affiliate disclosure</Link>
-        </nav>
+        <div className="site-footer__legal">
+          <p>© {new Date().getFullYear()} {LEGAL_NAME}. All rights reserved. {BRAND} is a brand of {LEGAL_NAME}.</p>
+          {cin ? <p>{LEGAL_NAME} · CIN: {cin.value}</p> : null}
+        </div>
       </div>
     </footer>
   );
@@ -88,7 +104,7 @@ export default function Layout() {
   // Apply the route's SEO title and description on every navigation.
   // Product pages call setPageMeta again after their data loads.
   useEffect(() => {
-    setPageMeta(getRouteMeta(location.pathname));
+    setPageMeta({ ...getRouteMeta(location.pathname), path: location.pathname });
     window.scrollTo?.(0, 0);
   }, [location.pathname]);
 

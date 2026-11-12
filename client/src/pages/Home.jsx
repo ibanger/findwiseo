@@ -171,7 +171,7 @@ function Pillars() {
   return (
     <section className="section section--alt" aria-labelledby="how-title">
       <div className="container">
-        <SectionHead id="how-title" eyebrow="How findwiseo works" title="Intelligence, not noise" />
+        <SectionHead id="how-title" eyebrow="How FINDWISEO works" title="Intelligence, not noise" />
         <div className="pillars">
           {items.map(([title, text, to, label], i) => (
             <div key={title} className="pillar">

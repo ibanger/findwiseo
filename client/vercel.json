@@ -78,6 +78,10 @@
       "destination": "/index.html"
     },
     {
+      "source": "/grievance",
+      "destination": "/index.html"
+    },
+    {
       "source": "/wishlist",
       "destination": "/index.html"
     },
