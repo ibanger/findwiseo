@@ -33,10 +33,11 @@ export default function ProductDetail() {
   useEffect(() => {
     if (!product) return;
     setPageMeta({
-      title: `${product.name} | findwiseo`,
+      title: `${product.name} | FINDWISEO`,
       description: product.description
         ? product.description.slice(0, 155)
-        : `Compare retailer offers, specifications and price history for ${product.name} on findwiseo.`,
+        : `Compare retailer offers, specifications and price history for ${product.name} on FINDWISEO.`,
+      path: `/product/${product.slug || slug}`,
     });
   }, [product]);
 

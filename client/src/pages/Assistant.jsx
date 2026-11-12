@@ -70,7 +70,7 @@ export default function Assistant() {
         <p className="eyebrow">AI shopping assistant</p>
         <h1>Ask before you buy</h1>
         <p>
-          The assistant answers only from findwiseo's catalogue: products, current retailer offers, stored specifications and
+          The assistant answers only from FINDWISEO's catalogue: products, current retailer offers, stored specifications and
           recorded price history. It does not invent products, prices, discounts or reviews. Always confirm the price on the
           retailer's site before you buy.
         </p>
@@ -93,7 +93,7 @@ export default function Assistant() {
           ) : null}
           {turns.map((t, i) => (
             <div key={i} className={`chat__turn chat__turn--${t.role}`}>
-              <p className="chat__who">{t.role === 'user' ? 'You' : 'findwiseo assistant'}</p>
+              <p className="chat__who">{t.role === 'user' ? 'You' : 'FINDWISEO assistant'}</p>
               <p className={t.role === 'assistant' && !t.verified ? 'notice' : ''} style={{ whiteSpace: 'pre-wrap', margin: 0 }}>{t.text}</p>
               {t.products?.length ? (
                 <ul className="chat__products">

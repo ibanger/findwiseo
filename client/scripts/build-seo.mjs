@@ -27,6 +27,7 @@ export const PUBLIC_ROUTES = [
   '/privacy',
   '/terms',
   '/affiliate-disclosure',
+  '/grievance',
 ];
 
 export function buildRobots(siteUrl) {

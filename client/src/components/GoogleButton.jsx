@@ -31,7 +31,7 @@ export const GOOGLE_ERRORS = {
   google_state: 'Google sign-in expired or was started in another tab. Please try again.',
   google_failed: 'Google sign-in did not complete. Please try again.',
   google_email_unverified: 'Your Google account email is not verified with Google, so it cannot be used to sign in.',
-  google_conflict: 'This email address belongs to a findwiseo account that is linked to a different Google account.',
+  google_conflict: 'This email address belongs to a FINDWISEO account that is linked to a different Google account.',
   google_unavailable: 'Google sign-in is not available right now. Use your email and password.',
 };
 export const googleErrorMessage = (code) => (code ? GOOGLE_ERRORS[code] || 'Sign-in did not complete. Please try again.' : '');

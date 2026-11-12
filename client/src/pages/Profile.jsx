@@ -143,7 +143,7 @@ export default function Profile() {
 
         <div className="card stack">
           <h3>Your data</h3>
-          <p style={{ margin: 0 }}>Download everything findwiseo holds about your account, as a JSON file.</p>
+          <p style={{ margin: 0 }}>Download everything FINDWISEO holds about your account, as a JSON file.</p>
           <div><button className="btn btn--ghost" onClick={exportData} disabled={busy === 'export'}>Download my data</button></div>
         </div>
 
