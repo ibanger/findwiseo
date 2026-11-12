@@ -55,7 +55,12 @@ test('errors carry the HTTP status, mark 429 and 5xx as retryable, and never con
 });
 
 test('a slow Gemini response times out cleanly', async () => {
-  const fetchImpl = (url, init) => new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason)));
+  // A request that never answers. AbortSignal.timeout does not keep Node running by itself (a real request's socket
+  // would), so an interval holds the event loop open until the abort fires; otherwise Node 22 ends the test early.
+  const fetchImpl = (url, init) => new Promise((_, reject) => {
+    const keepAlive = setInterval(() => {}, 1000);
+    init.signal.addEventListener('abort', () => { clearInterval(keepAlive); reject(init.signal.reason); });
+  });
   const client = createGeminiClient({ apiKey: KEY, model: 'm1x', fetchImpl, timeoutMs: 50 });
   await assert.rejects(client.generate({ contents: [] }), (e) => e.status === 0 && e.retryable && /timed out/.test(e.message));
 });
