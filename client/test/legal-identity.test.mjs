@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BRAND, LEGAL_NAME, REGISTRY, publishedFacts, publishedFact } from '../src/lib/company.js';
-import { CONTACT_TOPICS, MESSAGE_LIMIT, initialTopic, topicPrefix } from '../src/lib/contactTopics.js';
+import { CONTACT_TOPICS, MESSAGE_LIMIT, initialTopic } from '../src/lib/contactTopics.js';
 import { canonicalUrl, getRouteMeta } from '../src/lib/seo.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -133,13 +133,13 @@ test('legal pages say they have not yet been reviewed by a lawyer', () => {
   assert.match(read('src/components/LegalDraft.jsx'), /has not yet been reviewed by\s+a lawyer/);
 });
 
-test('contact topics prefix the message and unknown topics fall back to general', () => {
+test('contact topics match the server list and unknown topics fall back to general', () => {
   assert.equal(initialTopic('grievance'), 'grievance');
   assert.equal(initialTopic('<script>'), 'general');
   assert.equal(initialTopic(null), 'general');
-  assert.equal(topicPrefix('legal'), 'Topic: Legal notice\n\n');
-  assert.equal(topicPrefix('nope'), 'Topic: General question or feedback\n\n');
-  for (const t of CONTACT_TOPICS) assert.ok(topicPrefix(t.value).length < 60);
+  const server = fs.readFileSync(path.join(root, '../server/src/validation/schemas.js'), 'utf8');
+  const serverTopics = JSON.parse(server.match(/CONTACT_TOPICS = (\[[^\]]+\])/)[1].replace(/'/g, '"'));
+  assert.deepEqual(CONTACT_TOPICS.map((t) => t.value), serverTopics);
   assert.equal(MESSAGE_LIMIT, 3000, 'matches the server contactSchema limit');
 });
 

@@ -28,8 +28,9 @@ export function sessionCookieOptions() {
 // Looks up the current session version. Exported so tests can replace it without a database.
 export const sessionStore = {
   async currentVersion(userId) {
-    const rows = await query('SELECT session_version FROM users WHERE id = ? LIMIT 1', [userId]);
-    return rows[0] ? Number(rows[0].session_version) : null; // null: the account no longer exists
+    const rows = await query('SELECT session_version, status FROM users WHERE id = ? LIMIT 1', [userId]);
+    // null: the account no longer exists, or is suspended. Either way no session is accepted.
+    return rows[0] && rows[0].status !== 'suspended' ? Number(rows[0].session_version) : null;
   },
 };
 

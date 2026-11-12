@@ -11,6 +11,7 @@ import { issueCsrfToken } from '../middleware/csrf.js';
 import { checkDatabase } from '../db/pool.js';
 import { readiness } from '../services/health.js';
 import * as s from '../validation/schemas.js';
+import adminRoutes from './admin.js';
 
 const router = Router();
 
@@ -90,5 +91,8 @@ router.put('/preferences', requireAuth, validate(s.preferencesSchema), wrap(user
 router.get('/assistant/status', wrap(user.assistantStatus));
 router.post('/assistant/query', assistantBurstLimiter, assistantDailyLimiter, validate(s.assistantQuerySchema), wrap(user.assistantQuery));
 router.post('/contact', contactLimiter, validate(s.contactSchema), wrap(user.contact));
+
+// Admin panel API (separate sign-in, role-based permissions, audit log). See routes/admin.js.
+router.use('/admin', adminRoutes);
 
 export default router;

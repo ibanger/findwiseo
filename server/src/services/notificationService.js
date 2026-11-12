@@ -11,12 +11,30 @@ export async function queueEmail({ userId = null, recipient = null, subject, bod
   return Number(result.insertId);
 }
 
+const TOPIC_LABELS = {
+  general: 'General', partnership: 'Partnership', privacy: 'Privacy request', grievance: 'Grievance', legal: 'Legal notice',
+};
+
 // Contact-form messages go to CONTACT_INBOX. The sender's address is in the subject and the reply-to header.
-export async function queueContactMessage({ name, email, message }, run = defaultQuery) {
+export async function queueContactMessage({ name, email, message, topic = 'general', ticketId = null }, run = defaultQuery) {
+  const label = TOPIC_LABELS[topic] || TOPIC_LABELS.general;
   return queueEmail({
     channel: 'contact-form',
     kind: 'contact-form',
-    subject: `Contact from ${name} <${email}>`,
+    subject: `${ticketId ? `[#${ticketId}] ` : ''}${label}: contact from ${name} <${email}>`,
     body: message,
   }, run);
+}
+
+// Stores the message as a support ticket (tracked in the admin panel) and queues the inbox email, together.
+export async function createSupportTicket({ name, email, message, topic = 'general', userId = null }, transaction) {
+  return transaction(async ({ query: run }) => {
+    const result = await run(
+      'INSERT INTO support_tickets (topic, name, email, message, user_id) VALUES (?, ?, ?, ?, ?)',
+      [topic, name, email, message, userId],
+    );
+    const ticketId = Number(result.insertId);
+    await queueContactMessage({ name, email, message, topic, ticketId }, run);
+    return ticketId;
+  });
 }

@@ -17,7 +17,7 @@ import { GoogleAuthError } from './google.js';
 // 5. Otherwise a new account is created: email confirmed, no usable password (a password can be set later with
 //    "Forgot password").
 
-const USER_COLUMNS = 'id, email, display_name, email_verified_at, session_version, google_sub, password_login_enabled';
+const USER_COLUMNS = 'id, email, display_name, email_verified_at, session_version, google_sub, password_login_enabled, status';
 
 const emailVerified = (claims) => claims.email_verified === true || claims.email_verified === 'true';
 

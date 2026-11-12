@@ -123,6 +123,15 @@ if (!/^[A-Z]{2}$/.test(marketCountry)) {
 // Development-only fallback. It is never used when NODE_ENV=production.
 const DEV_JWT_SECRET = 'dev-only-not-a-secret-replace-before-use-0000';
 
+// Admin sessions are signed with their own secret, so a leaked customer secret cannot mint admin sessions.
+// Without ADMIN_JWT_SECRET in production the admin API stays switched off (every /api/admin request gets 503).
+const DEV_ADMIN_JWT_SECRET = 'dev-only-admin-not-a-secret-replace-before-use-0000';
+const adminJwtSecret = (process.env.ADMIN_JWT_SECRET || '').trim() || (isProduction ? '' : DEV_ADMIN_JWT_SECRET);
+if (adminJwtSecret && isProduction && adminJwtSecret.length < 32) throw new Error('ADMIN_JWT_SECRET must be at least 32 characters');
+if (adminJwtSecret && process.env.JWT_SECRET && adminJwtSecret === process.env.JWT_SECRET) {
+  throw new Error('ADMIN_JWT_SECRET must be different from JWT_SECRET');
+}
+
 export const env = {
   nodeEnv: process.env.NODE_ENV || 'development',
   isProduction,
@@ -181,6 +190,13 @@ export const env = {
     jwtSecret: required('JWT_SECRET', isProduction ? undefined : DEV_JWT_SECRET),
     sessionTtlSeconds,
     cookieSecure: process.env.COOKIE_SECURE === 'true' || isProduction,
+  },
+
+  // Admin panel. Sessions last 8 hours at most and are re-checked against the database on every request.
+  admin: {
+    jwtSecret: adminJwtSecret,
+    enabled: Boolean(adminJwtSecret),
+    sessionTtlSeconds: 8 * 60 * 60,
   },
 
   // Cuelinks Publisher API v3. Only the API key is required: without CUELINKS_CHANNEL_ID, links/convert uses the

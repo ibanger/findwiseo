@@ -17,7 +17,8 @@
     "sync:feeds": "node scripts/sync-feeds.js",
     "cuelinks": "node scripts/cuelinks.js",
     "jobs": "node scripts/jobs.js",
-    "check:mail": "node scripts/check-mail.js"
+    "check:mail": "node scripts/check-mail.js",
+    "admin:create": "node scripts/create-admin.js"
   },
   "engines": {
     "node": ">=20.12"

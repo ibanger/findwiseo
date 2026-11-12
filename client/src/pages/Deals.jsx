@@ -29,7 +29,7 @@ export default function Deals() {
       <div className="container stack">
         <p className="eyebrow">Deals and coupons</p>
         <h1>Active deals</h1>
-        <p>Only active, unexpired coupons and deals from our retailers and affiliate partners appear here. We may earn a commission when you use them. <Link to="/affiliate-disclosure">Affiliate disclosure</Link>.</p>
+        <p>Only active, unexpired coupons and deals from our retailers and affiliate partners appear here. Offers marked Verified were checked by the FINDWISEO team; the rest are shown as the network supplies them. We may earn a commission when you use them. <Link to="/affiliate-disclosure">Affiliate disclosure</Link>.</p>
         {error ? <p className="error">{error}</p> : null}
         {coupons === null && !error ? <p className="muted">Loading deals…</p> : null}
         {coupons && coupons.length === 0 ? (
@@ -42,6 +42,7 @@ export default function Deals() {
                 <div className="row" style={{ gap: '0.4rem' }}>
                   <span className="badge badge--offer">{c.offerType === 'coupon' ? 'Coupon' : 'Deal'}</span>
                   <span className="badge">{c.retailer.name}</span>
+                  {c.verified ? <span className="badge badge--verified" title="Checked by the FINDWISEO team">Verified</span> : null}
                 </div>
                 <h3>{c.discountText ? <span className="offer-text">{c.discountText}</span> : c.description}</h3>
                 <p>{c.description}</p>

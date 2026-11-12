@@ -1,7 +1,7 @@
 import bcrypt from 'bcryptjs';
 import { query, withTransaction } from '../db/pool.js';
 import { env } from '../config/env.js';
-import { conflict, unauthorized } from '../utils/httpError.js';
+import { conflict, unauthorized, forbidden } from '../utils/httpError.js';
 
 export const BCRYPT_ROUNDS = 12;
 // Used to keep login timing similar whether or not the email exists. Generated at startup with the same cost factor,
@@ -17,17 +17,19 @@ export function publicUser(row) {
     sessionVersion: Number(row.session_version || 0),
     hasPassword: row.password_login_enabled === undefined ? true : Boolean(Number(row.password_login_enabled)),
     googleLinked: Boolean(row.google_sub),
+    // Server-side only (removed by clientUser): a suspended account cannot sign in.
+    suspended: row.status === 'suspended',
   };
 }
 
 // Sent to the browser: no session version.
 export function clientUser(user) {
   if (!user) return null;
-  const { sessionVersion, ...rest } = user;
+  const { sessionVersion, suspended, ...rest } = user;
   return rest;
 }
 
-const USER_COLUMNS = 'id, email, display_name, email_verified_at, session_version, google_sub, password_login_enabled';
+const USER_COLUMNS = 'id, email, display_name, email_verified_at, session_version, google_sub, password_login_enabled, status';
 
 export async function registerUser({ email, password, displayName }) {
   const existing = await query('SELECT id FROM users WHERE email = ? LIMIT 1', [email]);
@@ -61,6 +63,8 @@ export async function authenticateUser({ email, password }) {
   // Accounts without a password (created through Google, or disabled when Google proved ownership) cannot use
   // password login. Same message and timing as a wrong password.
   if (!row || !valid || Number(row.password_login_enabled) === 0) throw unauthorized('Invalid email or password');
+  // Only after a correct password, so this does not reveal which emails have accounts.
+  if (row.status === 'suspended') throw forbidden('This account is suspended. Contact us through the contact page.');
   return publicUser(row);
 }
 

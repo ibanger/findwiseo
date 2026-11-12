@@ -128,11 +128,11 @@ export async function updatePreferences(userId, changes) {
 
 export async function listActiveCoupons(limit = 100) {
   const rows = await query(
-    `SELECT c.id, c.code, c.description, c.discount_text, c.expires_at, c.offer_type, c.tracking_url, c.source,
+    `SELECT c.id, c.code, c.description, c.discount_text, c.expires_at, c.offer_type, c.tracking_url, c.source, c.verification_status,
             r.name AS retailer_name, r.slug AS retailer_slug, r.website_url
      FROM coupons c
      JOIN retailers r ON r.id = c.retailer_id
-     WHERE c.is_active = 1 AND r.is_active = 1
+     WHERE c.is_active = 1 AND r.is_active = 1 AND c.verification_status <> 'rejected'
        AND (c.expires_at IS NULL OR c.expires_at > NOW())
        AND (c.starts_at IS NULL OR c.starts_at <= NOW())
      ORDER BY c.expires_at IS NULL, c.expires_at ASC
@@ -149,6 +149,8 @@ export async function listActiveCoupons(limit = 100) {
     // Affiliate link supplied by the network for this offer (https only, checked at sync time).
     trackingUrl: row.tracking_url ?? null,
     source: row.source ?? null,
+    // True only when a person on the FINDWISEO team checked this coupon (admin panel). Network coupons start unverified.
+    verified: row.verification_status === 'verified',
     retailer: { name: row.retailer_name, slug: row.retailer_slug, websiteUrl: row.website_url },
   }));
 }
