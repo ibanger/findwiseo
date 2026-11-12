@@ -42,6 +42,7 @@ A blank template with only the header row is at `server/import-templates/catalog
 | `image_url` | no | `http` or `https`. |
 | `description` | no | Free text. |
 | `specs_json` | no | A JSON object, e.g. `{"ram":"8GB"}`. Arrays are rejected. |
+| `gtin` | no | EAN-13, UPC-12, GTIN-8 or GTIN-14 with a correct check digit. Stored as 14 digits. |
 
 Each `product_slug` + `retailer_slug` pair may appear only once in the file.
 
@@ -50,6 +51,41 @@ A product is stored once, so every line that shares a `product_slug` must carry 
 When a product, retailer or category already exists in the database, the file's values replace the stored ones for those fields. Products or offers absent from the file are left untouched.
 
 Unknown column names are reported as warnings and ignored.
+
+## Matching the same product across retailers (GTIN)
+
+When a row has a `gtin` that is already stored on another product, the offer is attached to that product instead of creating a duplicate. The stored product keeps its own name, description and specifications, because they came from another authorised source. Products are never matched by name or any other guess.
+
+The import stops, with nothing written, if:
+- one `gtin` appears on two different `product_slug` values in the same file, or
+- a `product_slug` is already stored with a different `gtin`.
+
+## Price freshness
+
+Each import or feed sync sets `last_checked_at` on every offer it writes. Offers not refreshed within `OFFER_MAX_AGE_HOURS` (default 72) are hidden from listings, product pages, comparisons and the assistant. The price history stays available. Re-import or re-sync on a schedule to keep prices visible.
+
+## Import runs
+
+Every committed import is recorded in `import_runs`, with the file name, status, row counts and error count. Dry runs record nothing.
+
+## Authorised product feeds
+
+`npm run sync:feeds` downloads authorised CSV feeds over HTTPS and passes every row through the same rules and the same transactional writer as this importer.
+
+1. Copy `server/feeds.config.example.json` to `server/feeds.config.json`. That file is git-ignored.
+2. For each feed, map the feed's own column names onto the catalogue columns under `columns`. Give fixed values, such as the retailer for a single-merchant feed, under `constants`.
+3. Put any access token in the server environment and refer to it in the URL as `${ENV_VAR_NAME}`. URLs are never printed or stored. Logs show the feed name and host only.
+4. Run `npm run sync:feeds` (a dry run), check the output, then run `npm run sync:feeds -- --commit`.
+5. Schedule the commit run with cron, more often than `OFFER_MAX_AGE_HOURS`.
+
+Options for each feed:
+- `priceFormat: "localised"` accepts `₹1,299.00`, `INR 1299` and `Rs. 1,23,456.50`. Anything else is rejected, never guessed.
+- `onInvalidRows`: the default `reject-feed` writes nothing if any row is invalid. `skip-rows` leaves invalid rows out, writes the rest, and records how many were skipped.
+- Each feed also has a byte limit (`maxBytes`), a row limit (`maxRows`) and a timeout (`timeoutMs`). Gzip feeds are detected by their content.
+
+Each offer's `source_ref` is `feed:<name>#run<id>:<line>`, which traces the price to the exact run and feed line.
+
+**No feed is configured in this repository.** Add only feeds that a retailer or affiliate network has authorised you to use. Cuelinks does not provide product feeds (see `docs/CUELINKS.md`).
 
 ## What a failure looks like
 
@@ -68,7 +104,7 @@ Fix the file and run the dry run again.
 - Line numbers are approximate when a quoted field contains a line break.
 - The importer does not delete offers or products that are missing from the file. Removing stale data is a separate decision.
 - It does not check that URLs are live. That is a separate, rate-limited job, to be designed with your approval.
-- It does not fetch prices from any source. Cuelinks does not provide product catalogues (see `docs/CUELINKS.md`).
+- The CSV command reads local files only. To fetch from authorised feeds, use `npm run sync:feeds` (above). Cuelinks does not provide product catalogues (see `docs/CUELINKS.md`).
 
 ## Tests
 

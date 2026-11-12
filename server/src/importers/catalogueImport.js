@@ -8,6 +8,7 @@ export async function writeCatalogueRows(rows, { sourceFile }) {
     retailersCreated: 0,
     productsCreated: 0,
     productsUpdated: 0,
+    productsMatchedByGtin: 0,
     offersCreated: 0,
     offersUpdated: 0,
     priceHistoryRows: 0,
@@ -52,20 +53,35 @@ export async function writeCatalogueRows(rows, { sourceFile }) {
       if (productIds.has(row.productSlug)) continue;
       const categoryId = row.categorySlug ? categoryIds.get(row.categorySlug) : null;
       const specsJson = row.specs ? JSON.stringify(row.specs) : null;
-      const existing = await tx.query('SELECT id FROM products WHERE slug = ? LIMIT 1', [row.productSlug]);
-      if (existing[0]) {
+      const gtin = row.gtin ?? null;
+      const existing = await tx.query('SELECT id, gtin FROM products WHERE slug = ? LIMIT 1', [row.productSlug]);
+      const byGtin = gtin ? await tx.query('SELECT id, slug FROM products WHERE gtin = ? LIMIT 1', [gtin]) : [];
+
+      if (byGtin[0] && (!existing[0] || Number(existing[0].id) !== Number(byGtin[0].id))) {
+        if (existing[0]) {
+          // Two stored products would claim the same barcode. Stop rather than merge or overwrite either one.
+          throw new Error(`Line ${row.line}: GTIN ${gtin} already belongs to product "${byGtin[0].slug}", but product_slug "${row.productSlug}" also exists`);
+        }
+        // Same barcode, different slug: this is the same product sold by another retailer. Attach the offer to the
+        // stored product. Its name, description and specs stay as they are: they came from another authorised source.
+        productIds.set(row.productSlug, byGtin[0].id);
+        counts.productsMatchedByGtin += 1;
+      } else if (existing[0]) {
+        if (gtin && existing[0].gtin && existing[0].gtin !== gtin) {
+          throw new Error(`Line ${row.line}: product_slug "${row.productSlug}" is stored with a different GTIN`);
+        }
         await tx.query(
-          `UPDATE products SET name = ?, brand = ?, description = ?, image_url = ?, specs = ?, category_id = ?
+          `UPDATE products SET name = ?, brand = ?, gtin = COALESCE(?, gtin), description = ?, image_url = ?, specs = ?, category_id = ?
            WHERE id = ?`,
-          [row.productName, row.brand, row.description, row.imageUrl, specsJson, categoryId, existing[0].id],
+          [row.productName, row.brand, gtin, row.description, row.imageUrl, specsJson, categoryId, existing[0].id],
         );
         productIds.set(row.productSlug, existing[0].id);
         counts.productsUpdated += 1;
       } else {
         const inserted = await tx.query(
-          `INSERT INTO products (slug, name, brand, description, image_url, specs, category_id)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`,
-          [row.productSlug, row.productName, row.brand, row.description, row.imageUrl, specsJson, categoryId],
+          `INSERT INTO products (slug, name, brand, gtin, description, image_url, specs, category_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          [row.productSlug, row.productName, row.brand, gtin, row.description, row.imageUrl, specsJson, categoryId],
         );
         productIds.set(row.productSlug, inserted.insertId);
         counts.productsCreated += 1;

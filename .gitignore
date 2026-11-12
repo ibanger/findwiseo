@@ -19,3 +19,6 @@ client/public/sitemap.xml
 # Logs and OS files
 *.log
 .DS_Store
+
+# Authorised feed configuration (feed URLs and mappings). Copy from feeds.config.example.json.
+server/feeds.config.json

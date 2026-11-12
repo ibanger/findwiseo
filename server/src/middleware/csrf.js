@@ -23,8 +23,14 @@ export function issueCsrfToken(req, res) {
   return token;
 }
 
+// Server-to-server postbacks from affiliate networks carry no browser cookies, so CSRF does not apply to them.
+// They authenticate with a shared secret instead (see controllers/affiliateController.js).
+const CSRF_EXEMPT_PREFIXES = ['/webhooks/'];
+
 export function csrfProtection(req, res, next) {
   if (SAFE_METHODS.has(req.method)) return next();
+  const path = typeof req.path === 'string' ? req.path : '';
+  if (CSRF_EXEMPT_PREFIXES.some((prefix) => path.startsWith(prefix))) return next();
   const cookieToken = req.cookies?.[CSRF_COOKIE];
   const headerToken = req.get('x-csrf-token');
   if (typeof cookieToken !== 'string' || typeof headerToken !== 'string') {

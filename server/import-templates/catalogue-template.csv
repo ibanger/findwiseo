@@ -1,1 +1,1 @@
-product_slug,product_name,brand,category_slug,category_name,retailer_slug,retailer_name,retailer_website_url,product_url,price,currency,in_stock,image_url,description,specs_json
+product_slug,product_name,brand,category_slug,category_name,retailer_slug,retailer_name,retailer_website_url,product_url,price,currency,in_stock,image_url,description,specs_json,gtin

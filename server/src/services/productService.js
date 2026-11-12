@@ -7,7 +7,11 @@ import { escapeLike } from '../utils/sql.js';
 // - Only offers in ONE currency are compared, so a USD price is never treated as cheaper than an INR price.
 // - Only active retailers count, matching what the product page shows.
 // - The "from" price uses in-stock offers only; offers that are out of stock are still counted.
-// The subquery takes one placeholder: the currency. It must be the first value in the params array.
+// - Only fresh offers count: a price not refreshed by an import or feed within OFFER_MAX_AGE_HOURS is not shown.
+// The subquery takes two placeholders, the currency then the maximum age in hours. They must be the first values
+// in the params array: use bestOfferParams().
+export const FRESH_OFFER_CONDITION = 'o.last_checked_at >= (NOW() - INTERVAL ? HOUR)';
+
 export const BEST_OFFER_JOIN = `
   LEFT JOIN (
     SELECT o.product_id,
@@ -16,10 +20,14 @@ export const BEST_OFFER_JOIN = `
            SUM(o.in_stock = 1) AS in_stock_offer_count
     FROM product_offers o
     JOIN retailers r ON r.id = o.retailer_id AND r.is_active = 1
-    WHERE o.currency = ?
+    WHERE o.currency = ? AND ${FRESH_OFFER_CONDITION}
     GROUP BY o.product_id
   ) best ON best.product_id = p.id
 `;
+
+export function bestOfferParams(currency = env.market.currency) {
+  return [currency, env.catalogue.offerMaxAgeHours];
+}
 
 function mapProductSummary(row, currency) {
   return {
@@ -39,8 +47,8 @@ function mapProductSummary(row, currency) {
 export async function searchProducts(filters) {
   const currency = filters.currency || env.market.currency;
   const where = [];
-  // The BEST_OFFER_JOIN placeholder comes first in the SQL, so the currency is the first parameter.
-  const params = [currency];
+  // The BEST_OFFER_JOIN placeholders come first in the SQL, so their values are the first parameters.
+  const params = bestOfferParams(currency);
 
   if (filters.q) {
     where.push('(p.name LIKE ? OR p.brand LIKE ?)');
@@ -62,6 +70,9 @@ export async function searchProducts(filters) {
   if (filters.maxPrice !== undefined) {
     where.push('best.best_price_cents <= ?');
     params.push(filters.maxPrice);
+  }
+  if (filters.inStock) {
+    where.push('best.in_stock_offer_count > 0');
   }
 
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
@@ -108,7 +119,7 @@ export async function searchProducts(filters) {
 
 export async function getProductBySlug(slug) {
   const rows = await query(
-    `SELECT p.id, p.slug, p.name, p.brand, p.description, p.image_url, p.specs,
+    `SELECT p.id, p.slug, p.name, p.brand, p.gtin, p.description, p.image_url, p.specs,
             c.slug AS category_slug, c.name AS category_name
      FROM products p
      LEFT JOIN categories c ON c.id = p.category_id
@@ -124,11 +135,13 @@ export async function getProductBySlug(slug) {
     slug: product.slug,
     name: product.name,
     brand: product.brand,
+    gtin: product.gtin ?? null,
     description: product.description,
     imageUrl: product.image_url,
     specs: parseJson(product.specs),
     category: product.category_slug ? { slug: product.category_slug, name: product.category_name } : null,
     offers,
+    offerMaxAgeHours: env.catalogue.offerMaxAgeHours,
   };
 }
 
@@ -138,9 +151,10 @@ export async function getOffersForProduct(productId) {
             r.id AS retailer_id, r.name AS retailer_name, r.slug AS retailer_slug
      FROM product_offers o
      JOIN retailers r ON r.id = o.retailer_id
-     WHERE o.product_id = ? AND r.is_active = 1
-     ORDER BY o.price_cents ASC`,
-    [productId],
+     WHERE o.product_id = ? AND r.is_active = 1 AND ${FRESH_OFFER_CONDITION}
+     ORDER BY (o.currency = ?) DESC, o.in_stock DESC, o.price_cents ASC`,
+    // Market-currency, in-stock offers first, cheapest first: offers[0] is the best price a shopper can act on.
+    [productId, env.catalogue.offerMaxAgeHours, env.market.currency],
   );
   return rows.map((row) => ({
     id: Number(row.id),

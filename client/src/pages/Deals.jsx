@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { api } from '../lib/api.js';
+
+// Only http(s) links are rendered, whatever the database holds.
+const isWebLink = (url) => typeof url === 'string' && /^https?:\/\//i.test(url);
 
 export default function Deals() {
   const [coupons, setCoupons] = useState(null);
@@ -25,7 +29,7 @@ export default function Deals() {
       <div className="container stack">
         <p className="eyebrow">Deals and coupons</p>
         <h1>Active deals</h1>
-        <p>Only active, unexpired coupons from our retailers appear here.</p>
+        <p>Only active, unexpired coupons and deals from our retailers and affiliate partners appear here. We may earn a commission when you use them. <Link to="/affiliate-disclosure">Affiliate disclosure</Link>.</p>
         {error ? <p className="error">{error}</p> : null}
         {coupons === null && !error ? <p className="muted">Loading deals…</p> : null}
         {coupons && coupons.length === 0 ? (
@@ -45,10 +49,16 @@ export default function Deals() {
                       {copied === c.code ? 'Copied' : `Copy code ${c.code}`}
                     </button>
                   ) : null}
-                  {c.retailer.websiteUrl ? (
+                  {isWebLink(c.trackingUrl) ? (
+                    // Affiliate link supplied by the network for this offer.
+                    <a className="btn btn--small" href={c.trackingUrl} target="_blank" rel="sponsored noopener noreferrer">
+                      {c.offerType === 'coupon' ? 'Use at retailer' : 'Get deal'}
+                    </a>
+                  ) : isWebLink(c.retailer.websiteUrl) ? (
                     <a className="btn btn--small" href={c.retailer.websiteUrl} target="_blank" rel="noopener noreferrer">Visit retailer</a>
                   ) : null}
                 </div>
+                {isWebLink(c.trackingUrl) ? <p className="muted" style={{ fontSize: '0.75rem', margin: 0 }}>Affiliate link</p> : null}
               </article>
             ))}
           </div>

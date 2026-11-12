@@ -1,0 +1,31 @@
+{
+  "feeds": [
+    {
+      "name": "replace-with-retailer-name",
+      "enabled": false,
+      "format": "csv",
+      "url": "https://REPLACE-WITH-FEED-HOST/path/to/feed.csv?token=${REPLACE_WITH_FEED_TOKEN_ENV_VAR}",
+      "columns": {
+        "product_name": "REPLACE: feed header for product title",
+        "brand": "REPLACE: feed header for brand",
+        "gtin": "REPLACE: feed header for EAN/GTIN (remove this line if the feed has none)",
+        "category_slug": "REPLACE: feed header for category id or slug",
+        "category_name": "REPLACE: feed header for category name",
+        "product_url": "REPLACE: feed header for product page URL",
+        "price": "REPLACE: feed header for current selling price",
+        "in_stock": "REPLACE: feed header for availability",
+        "image_url": "REPLACE: feed header for image URL",
+        "description": "REPLACE: feed header for description"
+      },
+      "constants": {
+        "retailer_slug": "replace-with-retailer-slug",
+        "retailer_name": "REPLACE with retailer name",
+        "retailer_website_url": "https://REPLACE-WITH-RETAILER-DOMAIN/",
+        "currency": "INR"
+      },
+      "productSlug": { "from": "REPLACE: feed header for the retailer's product id", "prefix": "replace-with-retailer-slug" },
+      "priceFormat": "localised",
+      "onInvalidRows": "reject-feed"
+    }
+  ]
+}

@@ -13,7 +13,9 @@
     "test": "node --test",
     "test:db": "node --test integration/db.integration.mjs",
     "check": "node --check src/index.js",
-    "check:env": "node scripts/check-env.js"
+    "check:env": "node scripts/check-env.js",
+    "sync:feeds": "node scripts/sync-feeds.js",
+    "cuelinks": "node scripts/cuelinks.js"
   },
   "engines": {
     "node": ">=20.12"

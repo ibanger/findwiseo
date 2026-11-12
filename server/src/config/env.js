@@ -39,6 +39,26 @@ const marketCurrency = (process.env.DEFAULT_CURRENCY || 'INR').toUpperCase();
 if (!isSupportedCurrency(marketCurrency)) {
   throw new Error(`DEFAULT_CURRENCY must be one of ${SUPPORTED_CURRENCIES.join(', ')}`);
 }
+// Offers whose price was not refreshed by an import or feed sync within this many hours are not shown.
+const offerMaxAgeHours = Number(process.env.OFFER_MAX_AGE_HOURS || 72);
+if (!Number.isInteger(offerMaxAgeHours) || offerMaxAgeHours < 1 || offerMaxAgeHours > 8760) {
+  throw new Error('OFFER_MAX_AGE_HOURS must be a whole number of hours between 1 and 8760');
+}
+
+const cuelinksChannelId = process.env.CUELINKS_CHANNEL_ID ? Number(process.env.CUELINKS_CHANNEL_ID) : null;
+if (cuelinksChannelId !== null && (!Number.isInteger(cuelinksChannelId) || cuelinksChannelId <= 0)) {
+  throw new Error('CUELINKS_CHANNEL_ID must be a positive whole number (your Cuelinks channel id)');
+}
+// Link conversion happens while the shopper waits for the retailer tab, so it must be quick. On timeout the plain
+// retailer URL is used instead.
+const cuelinksTimeoutMs = Number(process.env.CUELINKS_TIMEOUT_MS || 3000);
+if (!Number.isInteger(cuelinksTimeoutMs) || cuelinksTimeoutMs < 500 || cuelinksTimeoutMs > 30000) {
+  throw new Error('CUELINKS_TIMEOUT_MS must be between 500 and 30000');
+}
+if (process.env.CUELINKS_WEBHOOK_SECRET && process.env.CUELINKS_WEBHOOK_SECRET.length < 24) {
+  throw new Error('CUELINKS_WEBHOOK_SECRET must be at least 24 characters');
+}
+
 const marketCountry = (process.env.DEFAULT_COUNTRY || 'IN').toUpperCase();
 if (!/^[A-Z]{2}$/.test(marketCountry)) {
   throw new Error('DEFAULT_COUNTRY must be a 2-letter country code');
@@ -59,6 +79,11 @@ export const env = {
     country: marketCountry,
   },
 
+  catalogue: {
+    // A price older than this is treated as unverified and hidden from listings, product pages and comparisons.
+    offerMaxAgeHours,
+  },
+
   db: {
     host: process.env.DB_HOST || '127.0.0.1',
     port: Number(process.env.DB_PORT || 3306),
@@ -74,9 +99,13 @@ export const env = {
     cookieSecure: process.env.COOKIE_SECURE === 'true' || isProduction,
   },
 
+  // Cuelinks Publisher API v3. Only the API key is required: without CUELINKS_CHANNEL_ID, links/convert uses the
+  // account's default channel (documented behaviour). The webhook secret enables the postback endpoint.
   cuelinks: {
     apiKey: process.env.CUELINKS_API_KEY || '',
-    channelId: process.env.CUELINKS_CHANNEL_ID || '',
+    channelId: cuelinksChannelId,
+    webhookSecret: process.env.CUELINKS_WEBHOOK_SECRET || '',
+    timeoutMs: cuelinksTimeoutMs,
   },
 
   ai: {

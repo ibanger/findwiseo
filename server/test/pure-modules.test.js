@@ -69,7 +69,8 @@ test('the Cuelinks adapter is registered and reports unconfigured without creden
   const { default: cuelinks } = await import('../src/services/retailerIntegrations/cuelinks.js');
   assert.equal(cuelinks.name, 'cuelinks');
   assert.equal(cuelinks.isConfigured(), false);
-  await assert.rejects(() => cuelinks.buildAffiliateUrl(), /not implemented/);
+  // Without CUELINKS_API_KEY the adapter refuses to run, so no Cuelinks call can be made.
+  await assert.rejects(() => cuelinks.buildAffiliateUrl('https://shop-one.example/p/1'), /not configured/);
 });
 
 test('HTTP error helpers set the expected status codes', () => {
